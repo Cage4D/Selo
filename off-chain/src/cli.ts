@@ -1,244 +1,460 @@
-import { getBundledValidators, hasBundledBlueprint } from "./contract.js";
+import { deserializeAddress } from "@meshsdk/core";
+
 import {
-  createGiftCardContractFromEnv,
+  ADA_ASSET,
+  applyVaultScript,
+  chainTime,
+  defaultDevnetSeloParams,
+  defaultPreprodSeloParams,
+  type DeploymentManifest,
+  discoverAllVaults,
+  getBundledSeloValidators,
+  getFaucetScript,
+  getVault,
+  hasBundledBlueprint,
+  launchSettings,
+  pinnedVestingHash,
+  reduceFraction,
+  settingsRefFor,
+  summarizeSeries,
+  toJsonDto,
+  unitToAsset,
+} from "./index.js";
+import {
+  createSeloClientFromManifest,
   createWalletFromEnv,
+  defaultVaultParamsFor,
   DEPLOYMENT_FILE,
-  type GiftCardEnv,
-  loadDeployment,
   loadEnv,
+  loadManifest,
   resolveNetwork,
-  saveDeployment,
+  saveManifest,
+  type SeloEnv,
   topupOnDevnet,
   waitForTx,
   waitUntil,
 } from "./node.js";
-import { launchSettings } from "./settings.js";
 
-// Runnable entry point for `just dev` / `npm start` and the Settings and gift
-// card commands. It submits real transactions when the blueprint is bundled and
-// the required environment variables are present, and degrades to guidance
-// otherwise. The blueprint is bundled from ../blueprint/plutus.json before this
-// runs (the npm "pre" hooks call scripts/bundle-blueprint.mjs).
-//
-//   npm start                                 # status: blueprint + env + settings
-//   npx tsx src/cli.ts settings-init [delayMs] # launch the Settings instance
-//   npx tsx src/cli.ts pause | unpause         # propose + apply the pause flag
-//   npx tsx src/cli.ts create <name> <lovelace>
-//   npx tsx src/cli.ts redeem <createTxHash>
-
-async function printStatus(): Promise<void> {
-  if (!hasBundledBlueprint()) {
-    console.log("No blueprint bundled.");
-    console.log(
-      "Build the on-chain component first:  just -f ../on-chain/Justfile build",
-    );
-    return;
-  }
-
-  const { giftCard, redeem } = getBundledValidators();
-  console.log("Bundled on-chain blueprint:");
-  console.log(`  gift_card (mint):  ${giftCard.length} hex chars`);
-  console.log(`  redeem    (spend): ${redeem.length} hex chars`);
-  console.log("");
-
-  const env = loadEnv();
-  if (!env.ok) {
-    console.log("To submit transactions, set the following (see .env.example):");
-    for (const key of env.missing) console.log(`  - ${key}`);
-    return;
-  }
-
-  const deployment = loadDeployment();
-  if (deployment === null) {
-    console.log("Environment ready. No Settings instance yet; launch one with:");
-    console.log("  npx tsx src/cli.ts settings-init");
-    return;
-  }
-  const { settings } = await createGiftCardContractFromEnv({ env: env.env, deployment });
-  try {
-    const state = await settings.read();
-    console.log(`Settings: pause_protocol = ${state.paused}`);
-    if (state.pending) {
-      const at = new Date(state.pending.applyAfter).toISOString();
-      console.log(`  pending: pause_protocol = ${state.pending.paused} (apply after ${at})`);
-    }
-  } catch (err) {
-    console.log(err instanceof Error ? err.message : String(err));
-  }
+function manifestPath(env: SeloEnv): string {
+  return env.provider.kind === "yaci"
+    ? "deployments/devnet.json"
+    : DEPLOYMENT_FILE;
 }
 
-function requireEnv(): GiftCardEnv {
+function requireEnv(): SeloEnv {
   if (!hasBundledBlueprint()) {
-    throw new Error(
-      "No blueprint bundled. Build on-chain first: " +
-        "just -f ../on-chain/Justfile build",
-    );
+    throw new Error("No blueprint bundled. Run `just build` first.");
   }
   const env = loadEnv();
   if (!env.ok) {
     throw new Error(
-      `Missing required configuration: ${env.missing.join(", ")}. ` +
-        "See .env.example.",
+      `Missing required configuration: ${env.missing.join(", ")}. See .env.example.`,
     );
   }
   return env.env;
 }
 
-async function connect() {
-  const env = requireEnv();
-  const deployment = loadDeployment();
-  if (deployment === null) {
-    throw new Error(
-      `No Settings instance (${DEPLOYMENT_FILE} missing). Launch one first: ` +
-        "npx tsx src/cli.ts settings-init",
-    );
+function parseOutRef(refStr: string): { txHash: string; outputIndex: number } {
+  const [txHash, ix] = refStr.split("#");
+  if (!txHash || ix === undefined || !Number.isInteger(Number(ix))) {
+    throw new Error(`Invalid OutRef "${refStr}" (expected <txHash>#<index>)`);
   }
-  return createGiftCardContractFromEnv({ env, deployment });
+  return { txHash, outputIndex: Number(ix) };
 }
 
-async function settingsInit(applyDelay: number): Promise<void> {
+async function cmdStatus(): Promise<void> {
+  if (!hasBundledBlueprint()) {
+    console.log("No blueprint bundled. Run `just build` first.");
+    return;
+  }
+  const { vault, faucet } = getBundledSeloValidators();
+  console.log("Selo bundled blueprint:");
+  console.log(`  vault  (mint+spend): ${vault.length / 2} bytes`);
+  console.log(`  faucet (mint):       ${faucet.length / 2} bytes`);
+  console.log(`  pinned vesting hash: ${pinnedVestingHash()}`);
+  console.log("");
+
+  const env = loadEnv();
+  if (!env.ok) {
+    console.log("Missing environment vars (see off-chain/.env.example):");
+    for (const m of env.missing) console.log(`  - ${m}`);
+    return;
+  }
+  const path = manifestPath(env.env);
+  const manifest = loadManifest(path);
+  if (!manifest) {
+    console.log(`Environment ready (${env.env.provider.kind}). No manifest at ${path}.`);
+    console.log("Run `npx tsx src/cli.ts settings-init [applyDelayMs]` to initialize.");
+    return;
+  }
+  const { settings } = await createSeloClientFromManifest({ env: env.env, manifest });
+  console.log(`Manifest: ${path}`);
+  console.log(`Vault policy ID: ${manifest.vault.policyId}`);
+  console.log(`Faucet policy ID: ${manifest.faucet.policyId}`);
+  try {
+    const state = await settings.read();
+    console.log("Settings current:", toJsonDto(state.current));
+    if (state.pending) {
+      console.log("Settings pending:", toJsonDto(state.pending));
+    }
+  } catch (err) {
+    console.log("Settings unreadable:", err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function cmdSettingsInit(applyDelay: number): Promise<void> {
   const env = requireEnv();
   const { wallet, provider } = await createWalletFromEnv(env);
-
-  // On a local devnet, top the wallet up from the faucet so a fresh wallet has
-  // funds + collateral. Amount is in ADA. No-op (and not needed) on Blockfrost.
   const address = await wallet.getChangeAddress();
   if (await topupOnDevnet(provider, address, "10000")) {
-    console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
+    console.log(`Funded ${address.slice(0, 24)}… from Yaci devnet faucet.`);
   }
+  const isDevnet = env.provider.kind === "yaci";
+  const initialParams = isDevnet
+    ? defaultDevnetSeloParams(address)
+    : defaultPreprodSeloParams(address);
 
-  const { built, deployment } = await launchSettings({
+  const { built, deployment, params } = await launchSettings({
     provider,
     wallet,
     network: await resolveNetwork(env, provider),
     applyDelay,
+    params: initialParams,
   });
   await built.sign();
   await built.submit();
-  const { txHash } = built;
-  await waitForTx(provider, txHash, address);
-  saveDeployment(deployment);
+  await waitForTx(provider, built.txHash, address);
 
-  console.log("Settings launched with pause_protocol = false.");
-  console.log(`  tx: ${txHash}`);
-  console.log(`  saved to ${DEPLOYMENT_FILE}; gift cards are bound to it.`);
+  const ref = settingsRefFor(deployment, env.networkId);
+  const vaultParams = defaultVaultParamsFor(deployment, env.networkId, isDevnet, true);
+  const appliedVault = applyVaultScript(vaultParams, env.networkId);
+  const appliedFaucet = getFaucetScript();
+
+  const manifest: DeploymentManifest = {
+    network: isDevnet ? "devnet" : (env.network === "preview" ? "preview" : "preprod"),
+    settings: {
+      seedUtxo: deployment.seedUtxo,
+      authKeyHash: deployment.authKeyHash,
+      applyDelay: deployment.applyDelay,
+      policyId: ref.policyId,
+      tokenName: ref.tokenName,
+      address: ref.address,
+    },
+    vault: {
+      policyId: appliedVault.policyId,
+      enterpriseAddress: appliedVault.enterpriseAddress,
+      params: {
+        vestingHash: vaultParams.vestingHash,
+        maxOfferWindowMs: vaultParams.maxOfferWindowMs.toString(),
+        minGrantBufferMs: vaultParams.minGrantBufferMs.toString(),
+      },
+    },
+    faucet: {
+      policyId: appliedFaucet.policyId,
+      tusdmTokenName: appliedFaucet.tusdmTokenName,
+      tprojTokenName: appliedFaucet.tprojTokenName,
+      tusdmUnit: appliedFaucet.tusdmUnit,
+      tprojUnit: appliedFaucet.tprojUnit,
+    },
+    feeAddress: params.feeAddress,
+    standing: [],
+    evidence: { settingsInit: built.txHash },
+  };
+  const path = manifestPath(env);
+  saveManifest(manifest, path);
+  console.log(`Settings initialized. tx=${built.txHash}`);
+  console.log(`Manifest saved to ${path}`);
+  console.log(`  Vault policy:  ${appliedVault.policyId}`);
+  console.log(`  Faucet policy: ${appliedFaucet.policyId}`);
 }
 
-async function setPaused(paused: boolean): Promise<void> {
-  const { settings, provider, wallet } = await connect();
-  const address = await wallet.getChangeAddress();
+async function connectManifest() {
+  const env = requireEnv();
+  const path = manifestPath(env);
+  const manifest = loadManifest(path);
+  if (!manifest) {
+    throw new Error(`Manifest missing at ${path}. Run settings-init first.`);
+  }
+  const ctx = await createSeloClientFromManifest({ env, manifest });
+  return { ...ctx, env, manifest, path };
+}
 
-  // The settings validator rejects a proposal that doesn't change the value.
+async function cmdSetPaused(paused: boolean): Promise<void> {
+  const { settings, provider, wallet } = await connectManifest();
+  const address = await wallet.getChangeAddress();
   const state = await settings.read();
-  if (state.paused === paused && state.pending === null) {
-    console.log(`Already pause_protocol = ${paused}; nothing to do.`);
+  if (state.current.paused === paused && state.pending === null) {
+    console.log(`Protocol already paused=${paused}.`);
     return;
   }
-
   let applyAfter: number;
-  if (state.pending?.paused === paused) {
+  if (state.pending?.params.paused === paused) {
     applyAfter = state.pending.applyAfter;
-    console.log(`pause_protocol = ${paused} is already proposed; applying it.`);
   } else {
     const proposal = await settings.proposePaused(paused);
     await proposal.built.sign();
     await proposal.built.submit();
-    const proposeTx = proposal.built.txHash;
-    console.log(`Proposed pause_protocol = ${paused}.`);
-    console.log(`  tx: ${proposeTx}`);
-    await waitForTx(provider, proposeTx, address);
+    console.log(`Proposed paused=${paused}: ${proposal.built.txHash}`);
+    await waitForTx(provider, proposal.built.txHash, address);
     applyAfter = proposal.applyAfter;
   }
-
-  console.log(`Waiting until ${new Date(applyAfter).toISOString()} to apply it…`);
   await waitUntil(provider, applyAfter);
-
-  const apply = await settings.apply();
-  await apply.sign();
-  await apply.submit();
-  const applyTx = apply.txHash;
-  await waitForTx(provider, applyTx, address);
-  console.log(`Applied: pause_protocol = ${paused}.`);
-  console.log(`  tx: ${applyTx}`);
+  const applyTx = await settings.apply();
+  await applyTx.sign();
+  await applyTx.submit();
+  await waitForTx(provider, applyTx.txHash, address);
+  console.log(`Applied paused=${paused}: ${applyTx.txHash}`);
 }
 
-async function create(tokenName: string, lovelace: string): Promise<void> {
-  const { contract, wallet, provider } = await connect();
-
+async function cmdDeployRefs(): Promise<void> {
+  const { client, provider, wallet, manifest, path } = await connectManifest();
   const address = await wallet.getChangeAddress();
-  const topped = await topupOnDevnet(provider, address, "10000"); // 10,000 ADA
-  if (topped) console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
 
-  const built = await contract.createGiftCard(tokenName, { lovelace: BigInt(lovelace) });
-  await built.sign(); // the wallet signs
-  await built.submit();
-  const { txHash } = built;
-  await waitForTx(provider, txHash, address);
+  const vaultRef = await client.buildDeployRefScript("vault", address);
+  await vaultRef.built.sign();
+  await vaultRef.built.submit();
+  await waitForTx(provider, vaultRef.built.txHash, address);
+  const vaultUtxos = await provider.fetchUTxOs(vaultRef.built.txHash);
+  const vOut = vaultUtxos.find((u) => u.output.scriptRef);
+  if (!vOut) throw new Error("Failed to locate deployed vault reference script UTxO.");
+  manifest.vault.refUtxo = vOut.input;
 
-  console.log(`Gift card "${tokenName}" created.`);
-  console.log(`  tx: ${txHash}`);
-  console.log("Redeem it with:");
-  console.log(`  npx tsx src/cli.ts redeem ${txHash}`);
+  const faucetRef = await client.buildDeployRefScript("faucet", address);
+  await faucetRef.built.sign();
+  await faucetRef.built.submit();
+  await waitForTx(provider, faucetRef.built.txHash, address);
+  const faucetUtxos = await provider.fetchUTxOs(faucetRef.built.txHash);
+  const fOut = faucetUtxos.find((u) => u.output.scriptRef);
+  if (!fOut) throw new Error("Failed to locate deployed faucet reference script UTxO.");
+  manifest.faucet.refUtxo = fOut.input;
+
+  saveManifest(manifest, path);
+  console.log(`Deployed reference scripts and updated ${path}:`);
+  console.log(`  vault ref:  ${vOut.input.txHash}#${vOut.input.outputIndex}`);
+  console.log(`  faucet ref: ${fOut.input.txHash}#${fOut.input.outputIndex}`);
 }
 
-async function redeem(createTxHash: string): Promise<void> {
-  const { contract, provider, wallet } = await connect();
-
-  const giftCardUtxo = await contract.getGiftCardUtxo(createTxHash);
-  if (giftCardUtxo === undefined) {
-    throw new Error(
-      `No gift-card UTxO (output with an inline datum) found in tx ${createTxHash}.`,
-    );
-  }
-
-  const built = await contract.redeemGiftCard(giftCardUtxo);
+async function cmdFaucet(token: "tUSDM" | "tPROJ", amount: bigint): Promise<void> {
+  const { client, provider, wallet } = await connectManifest();
+  const address = await wallet.getChangeAddress();
+  const { built } = await client.buildFaucet({ token, amount, recipientAddress: address });
   await built.sign();
   await built.submit();
-  const { txHash } = built;
-  await waitForTx(provider, txHash, await wallet.getChangeAddress());
+  await waitForTx(provider, built.txHash, address);
+  console.log(`Minted ${amount} base units of ${token}. tx=${built.txHash}`);
+}
 
-  console.log("Gift card redeemed; assets released to your wallet.");
-  console.log(`  tx: ${txHash}`);
+async function cmdState(): Promise<void> {
+  const { client, provider, manifest, wallet } = await connectManifest();
+  const now = BigInt(await chainTime(provider));
+  const addr = await wallet.getChangeAddress();
+  const { stakeCredentialHash } = deserializeAddress(addr);
+  const myVaultAddr = client.vaultScript.addressWithStake(
+    stakeCredentialHash || undefined,
+    client.networkId,
+  );
+  const fallbacks = [
+    myVaultAddr,
+    manifest.vault.enterpriseAddress,
+    ...manifest.standing.flatMap((s) => s.vaultAddresses),
+  ];
+  const vaults = await discoverAllVaults(provider, manifest.vault.policyId, {
+    fallbackAddresses: fallbacks,
+  });
+  const series = summarizeSeries(vaults, manifest.vault.policyId, now);
+  console.log(JSON.stringify(toJsonDto({ vaultCount: vaults.length, series }), null, 2));
+}
+
+async function cmdWrite(args: string[]): Promise<void> {
+  const [kind, lotsStr, strikeNumStr, strikeDenStr, premNumStr, expiryOffsetSecStr, offerSecStr] = args;
+  if (!kind || !lotsStr || !strikeNumStr || !strikeDenStr || !premNumStr) {
+    throw new Error(
+      "usage: write <call|put> <lots> <strikeNum> <strikeDen> <premiumPerLot> [expiryOffsetSec=3600] [offerSec=3600]",
+    );
+  }
+  const { client, provider, wallet, manifest } = await connectManifest();
+  const now = client.alignSlotStart(await chainTime(provider));
+  const expiryMs = BigInt(
+    client.alignSlotStart(now + Number(expiryOffsetSecStr ?? "3600") * 1000),
+  );
+  const offerUntilMs = BigInt(
+    client.alignSlotStart(now + Number(offerSecStr ?? "3600") * 1000),
+  );
+  const { num: strikeNum, den: strikeDen } = reduceFraction(
+    BigInt(strikeNumStr),
+    BigInt(strikeDenStr),
+  );
+  const tusdm = unitToAsset(manifest.faucet.tusdmUnit);
+  const isCall = kind === "call";
+  const terms = isCall
+    ? { collateral: ADA_ASSET, strike: tusdm, lot: 1_000_000n, strikeNum, strikeDen, expiryMs }
+    : { collateral: tusdm, strike: ADA_ASSET, lot: 100_000n, strikeNum, strikeDen, expiryMs };
+
+  const { built, intent } = await client.buildWrite({
+    terms,
+    lots: BigInt(lotsStr),
+    premiumAsset: isCall ? ADA_ASSET : tusdm,
+    premiumNum: BigInt(premNumStr),
+    premiumDen: 1n,
+    offerUntilMs,
+  });
+  await built.sign();
+  await built.submit();
+  await waitForTx(provider, built.txHash, await wallet.getChangeAddress());
+  console.log(`Write (${kind}) confirmed: ${built.txHash}`);
+  console.log(JSON.stringify(toJsonDto(intent), null, 2));
+}
+
+async function cmdBuy(refStr: string, lotsStr: string): Promise<void> {
+  const { client, provider, wallet, manifest } = await connectManifest();
+  const found = await getVault(provider, parseOutRef(refStr), manifest.vault.policyId);
+  if (!found) throw new Error(`Authentic vault not found at ${refStr}`);
+  const { built } = await client.buildBuy({
+    vaultUtxo: found.utxo,
+    lots: BigInt(lotsStr),
+  });
+  await built.sign();
+  await built.submit();
+  await waitForTx(provider, built.txHash, await wallet.getChangeAddress());
+  console.log(`Buy confirmed: ${built.txHash}`);
+}
+
+async function cmdExercise(refStr: string, lotsStr: string): Promise<void> {
+  const { client, provider, wallet, manifest } = await connectManifest();
+  const found = await getVault(provider, parseOutRef(refStr), manifest.vault.policyId);
+  if (!found) throw new Error(`Authentic vault not found at ${refStr}`);
+  const { built } = await client.buildExercise({
+    vaultUtxo: found.utxo,
+    lots: BigInt(lotsStr),
+  });
+  await built.sign();
+  await built.submit();
+  await waitForTx(provider, built.txHash, await wallet.getChangeAddress());
+  console.log(`Exercise confirmed: ${built.txHash}`);
+}
+
+async function cmdClose(refStr: string, lotsStr: string): Promise<void> {
+  const { client, provider, wallet, manifest } = await connectManifest();
+  const found = await getVault(provider, parseOutRef(refStr), manifest.vault.policyId);
+  if (!found) throw new Error(`Authentic vault not found at ${refStr}`);
+  const { built } = await client.buildClose({
+    vaultUtxo: found.utxo,
+    lots: BigInt(lotsStr),
+  });
+  await built.sign();
+  await built.submit();
+  await waitForTx(provider, built.txHash, await wallet.getChangeAddress());
+  console.log(`Close confirmed: ${built.txHash}`);
+}
+
+async function cmdCollect(refStr: string): Promise<void> {
+  const { client, provider, wallet, manifest } = await connectManifest();
+  const found = await getVault(provider, parseOutRef(refStr), manifest.vault.policyId);
+  if (!found) throw new Error(`Authentic vault not found at ${refStr}`);
+  const { built } = await client.buildCollect({ vaultUtxo: found.utxo });
+  await built.sign();
+  await built.submit();
+  await waitForTx(provider, built.txHash, await wallet.getChangeAddress());
+  console.log(`Collect confirmed: ${built.txHash}`);
+}
+
+async function cmdAmend(args: string[]): Promise<void> {
+  const [refStr, offeredStr, premNumStr, offerSecStr] = args;
+  if (!refStr || !offeredStr || !premNumStr) {
+    throw new Error("usage: amend <txHash#ix> <offered> <premiumPerLot> [offerSec=3600]");
+  }
+  const { client, provider, wallet, manifest } = await connectManifest();
+  const found = await getVault(provider, parseOutRef(refStr), manifest.vault.policyId);
+  if (!found) throw new Error(`Authentic vault not found at ${refStr}`);
+  const offered = BigInt(offeredStr);
+  const now = client.alignSlotStart(await chainTime(provider));
+  const offerUntilMs =
+    offered > 0n
+      ? BigInt(client.alignSlotStart(now + Number(offerSecStr ?? "3600") * 1000))
+      : 0n;
+  const { built } = await client.buildAmend({
+    vaultUtxo: found.utxo,
+    offered,
+    premiumNum: BigInt(premNumStr),
+    premiumDen: 1n,
+    offerUntilMs,
+  });
+  await built.sign();
+  await built.submit();
+  await waitForTx(provider, built.txHash, await wallet.getChangeAddress());
+  console.log(`Amend confirmed: ${built.txHash}`);
+}
+
+async function cmdReclaim(refStr: string): Promise<void> {
+  const { client, provider, wallet, manifest } = await connectManifest();
+  const found = await getVault(provider, parseOutRef(refStr), manifest.vault.policyId);
+  if (!found) throw new Error(`Authentic vault not found at ${refStr}`);
+  const { built } = await client.buildReclaim({ vaultUtxo: found.utxo });
+  await built.sign();
+  await built.submit();
+  await waitForTx(provider, built.txHash, await wallet.getChangeAddress());
+  console.log(`Reclaim confirmed: ${built.txHash}`);
 }
 
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
-
   switch (command) {
     case undefined:
     case "status":
-      await printStatus();
+      await cmdStatus();
       break;
-    case "settings-init": {
-      const delay = Number(args[0] ?? "0");
-      if (!Number.isSafeInteger(delay) || delay < 0) {
-        throw new Error("usage: settings-init [applyDelayMs]");
-      }
-      await settingsInit(delay);
+    case "settings-init":
+      await cmdSettingsInit(Number(args[0] ?? "0"));
       break;
-    }
     case "pause":
-      await setPaused(true);
+      await cmdSetPaused(true);
       break;
     case "unpause":
-      await setPaused(false);
+      await cmdSetPaused(false);
       break;
-    case "create":
-      if (args.length < 2) {
-        throw new Error("usage: create <tokenName> <lovelace>");
-      }
-      await create(args[0]!, args[1]!);
+    case "deploy-refs":
+      await cmdDeployRefs();
       break;
-    case "redeem":
-      if (args.length < 1) {
-        throw new Error("usage: redeem <createTxHash>");
+    case "faucet": {
+      const tok = args[0] as "tUSDM" | "tPROJ";
+      if (tok !== "tUSDM" && tok !== "tPROJ") {
+        throw new Error("usage: faucet <tUSDM|tPROJ> [amountBaseUnits=1000000000]");
       }
-      await redeem(args[0]!);
+      await cmdFaucet(tok, BigInt(args[1] ?? "1000000000"));
+      break;
+    }
+    case "write":
+      await cmdWrite(args);
+      break;
+    case "buy":
+      if (args.length < 2) throw new Error("usage: buy <txHash#ix> <lots>");
+      await cmdBuy(args[0]!, args[1]!);
+      break;
+    case "exercise":
+      if (args.length < 2) throw new Error("usage: exercise <txHash#ix> <lots>");
+      await cmdExercise(args[0]!, args[1]!);
+      break;
+    case "close":
+      if (args.length < 2) throw new Error("usage: close <txHash#ix> <lots>");
+      await cmdClose(args[0]!, args[1]!);
+      break;
+    case "collect":
+      if (args.length < 1) throw new Error("usage: collect <txHash#ix>");
+      await cmdCollect(args[0]!);
+      break;
+    case "amend":
+      await cmdAmend(args);
+      break;
+    case "reclaim":
+      if (args.length < 1) throw new Error("usage: reclaim <txHash#ix>");
+      await cmdReclaim(args[0]!);
+      break;
+    case "state":
+      await cmdState();
       break;
     default:
       throw new Error(
-        `Unknown command "${command}". ` +
-          "Use: status | settings-init | pause | unpause | create | redeem",
+        `Unknown command "${command}". Use: status | settings-init | pause | unpause | deploy-refs | faucet | write | buy | exercise | close | collect | amend | reclaim | state`,
       );
   }
 }

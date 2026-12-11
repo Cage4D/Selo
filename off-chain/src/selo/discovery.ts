@@ -1,0 +1,389 @@
+import {
+  deserializeAddress,
+  deserializeDatum,
+  type IFetcher,
+  type UTxO,
+} from "@meshsdk/core";
+import { vestingScriptAddress } from "@contracts-library/meshjs";
+
+import {
+  constrIndex,
+  decodeCredentialJson,
+  decodeVaultDatum,
+  type PlutusJson,
+} from "./datum.js";
+import {
+  assetToUnit,
+  BEACON_PREFIX,
+  beaconTokenName,
+  isAda,
+  OPTION_PREFIX,
+  optionTokenName,
+  seriesHash,
+} from "./series.js";
+import {
+  type Credential,
+  type OutRef,
+  type Quote,
+  type SeriesSummary,
+  type TxStatus,
+} from "./types.js";
+
+function qtyOfUnit(utxo: UTxO, unit: string): bigint {
+  let sum = 0n;
+  for (const a of utxo.output.amount) {
+    if (a.unit === unit) sum += BigInt(a.quantity);
+  }
+  return sum;
+}
+
+/**
+ * Validate and parse a candidate vault UTxO before displaying it to users (§23):
+ * - payment script hash matches `vaultPolicyId`
+ * - inline datum decodes cleanly as `VaultDatum`
+ * - carries exactly 1 series beacon matching `seriesHash(datum.terms)`
+ * - satisfies the combined collateral + deposit floor
+ */
+export function parseAuthenticVault(
+  utxo: UTxO,
+  vaultPolicyId: string,
+): Quote | null {
+  try {
+    const addr = deserializeAddress(utxo.output.address);
+    if (addr.scriptHash !== vaultPolicyId) return null;
+    if (!utxo.output.plutusData) return null;
+
+    const datum = decodeVaultDatum(utxo.output.plutusData);
+    const sh = seriesHash(datum.terms);
+    const beaconName = beaconTokenName(sh);
+    const optName = optionTokenName(sh);
+    const beaconUnit = vaultPolicyId + beaconName;
+
+    if (qtyOfUnit(utxo, beaconUnit) !== 1n) return null;
+
+    const lovelace = qtyOfUnit(utxo, "lovelace");
+    const collUnit = assetToUnit(datum.terms.collateral);
+    const strikeUnit = assetToUnit(datum.terms.strike);
+    const collBal = qtyOfUnit(utxo, collUnit);
+    const strikeBal = qtyOfUnit(utxo, strikeUnit);
+
+    const requiredColl = (datum.open + datum.offered) * datum.terms.lot;
+    if (isAda(datum.terms.collateral)) {
+      if (lovelace < requiredColl + datum.deposit) return null;
+    } else {
+      if (collBal < requiredColl || lovelace < datum.deposit) return null;
+    }
+
+    return {
+      vault: {
+        txHash: utxo.input.txHash,
+        outputIndex: utxo.input.outputIndex,
+      },
+      address: utxo.output.address,
+      series: datum.terms,
+      seriesHash: sh,
+      beaconTokenName: beaconName,
+      optionTokenName: optName,
+      datum,
+      offered: datum.offered,
+      open: datum.open,
+      premiumAsset: datum.premiumAsset,
+      premiumNum: datum.premiumNum,
+      premiumDen: datum.premiumDen,
+      offerUntilMs: datum.offerUntilMs,
+      collateralBalance: collBal,
+      strikeBalance: strikeBal,
+      lovelaceBalance: lovelace,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Fetch and authenticate a single vault UTxO by its OutRef. */
+export async function getVault(
+  fetcher: IFetcher,
+  outRef: OutRef,
+  vaultPolicyId: string,
+): Promise<{ utxo: UTxO; quote: Quote } | null> {
+  const utxos = await fetcher.fetchUTxOs(outRef.txHash, outRef.outputIndex);
+  const utxo = utxos.find(
+    (u) =>
+      u.input.txHash === outRef.txHash &&
+      u.input.outputIndex === outRef.outputIndex,
+  );
+  if (!utxo) return null;
+  const quote = parseAuthenticVault(utxo, vaultPolicyId);
+  if (!quote) return null;
+  return { utxo, quote };
+}
+
+/**
+ * Discover authentic vaults across a known set of vault addresses (fallback when
+ * provider lacks Blockfrost asset-enumeration endpoints, or on local devnet).
+ */
+export async function discoverVaultsAtAddresses(
+  fetcher: IFetcher,
+  addresses: string[],
+  vaultPolicyId: string,
+): Promise<Array<{ utxo: UTxO; quote: Quote }>> {
+  const uniqueAddrs = [...new Set(addresses)];
+  const seen = new Set<string>();
+  const results: Array<{ utxo: UTxO; quote: Quote }> = [];
+
+  for (const addr of uniqueAddrs) {
+    const utxos = await fetcher.fetchAddressUTxOs(addr);
+    for (const utxo of utxos) {
+      const key = `${utxo.input.txHash}#${utxo.input.outputIndex}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const quote = parseAuthenticVault(utxo, vaultPolicyId);
+      if (quote) results.push({ utxo, quote });
+    }
+  }
+  return results;
+}
+
+/**
+ * Discover authentic vaults under `vaultPolicyId` via Blockfrost asset endpoints,
+ * with automatic fallback to `fallbackAddresses` if the provider lacks asset endpoints.
+ */
+export async function discoverAllVaults(
+  fetcher: IFetcher,
+  vaultPolicyId: string,
+  options?: { fallbackAddresses?: string[]; maxPages?: number },
+): Promise<Array<{ utxo: UTxO; quote: Quote }>> {
+  const addresses = new Set<string>(options?.fallbackAddresses ?? []);
+  try {
+    const maxPages = options?.maxPages ?? 5;
+    for (let page = 1; page <= maxPages; page++) {
+      const res = await fetcher.fetchCollectionAssets(vaultPolicyId, page);
+      const assets = res?.assets ?? [];
+      for (const a of assets) {
+        const unit = a.unit;
+        const nameHex = unit.startsWith(vaultPolicyId)
+          ? unit.slice(vaultPolicyId.length)
+          : unit;
+        if (nameHex.length === 58 && nameHex.startsWith(BEACON_PREFIX)) {
+          const holders = await fetcher.fetchAssetAddresses(vaultPolicyId + nameHex);
+          for (const h of holders) {
+            if (h.address) addresses.add(h.address);
+          }
+        }
+      }
+      if (!res?.next) break;
+    }
+  } catch {
+    // Graceful provider fallback: proceed with any fallbackAddresses supplied.
+  }
+  return discoverVaultsAtAddresses(fetcher, [...addresses], vaultPolicyId);
+}
+
+/** Group authentic vaults into series summaries with live offers filtered by `nowMs`. */
+export function summarizeSeries(
+  vaults: Array<{ utxo: UTxO; quote: Quote }>,
+  vaultPolicyId: string,
+  nowMs: bigint,
+): SeriesSummary[] {
+  const bySeries = new Map<string, SeriesSummary>();
+  for (const { quote } of vaults) {
+    let summary = bySeries.get(quote.seriesHash);
+    if (!summary) {
+      summary = {
+        seriesHash: quote.seriesHash,
+        terms: quote.series,
+        beaconTokenName: quote.beaconTokenName,
+        optionTokenName: quote.optionTokenName,
+        optionUnit: vaultPolicyId + quote.optionTokenName,
+        lotsForSale: 0n,
+        issuedBacking: 0n,
+        vaultCount: 0,
+        liveOffers: [],
+      };
+      bySeries.set(quote.seriesHash, summary);
+    }
+    summary.vaultCount += 1;
+    summary.issuedBacking += quote.open;
+    const live =
+      quote.offered > 0n &&
+      quote.offerUntilMs > nowMs &&
+      quote.series.expiryMs > nowMs;
+    if (live) {
+      summary.lotsForSale += quote.offered;
+      summary.liveOffers.push(quote);
+    }
+  }
+  return [...bySeries.values()];
+}
+
+export async function getSeries(
+  fetcher: IFetcher,
+  vaultPolicyId: string,
+  nowMs: bigint,
+  options?: { fallbackAddresses?: string[] },
+): Promise<SeriesSummary[]> {
+  const vaults = await discoverAllVaults(fetcher, vaultPolicyId, options);
+  return summarizeSeries(vaults, vaultPolicyId, nowMs);
+}
+
+export async function listOffers(
+  fetcher: IFetcher,
+  vaultPolicyId: string,
+  nowMs: bigint,
+  options?: {
+    seriesHash?: string;
+    fallbackAddresses?: string[];
+    cursor?: number;
+    limit?: number;
+  },
+): Promise<{ offers: Quote[]; nextCursor: number | null }> {
+  const vaults = await discoverAllVaults(fetcher, vaultPolicyId, {
+    fallbackAddresses: options?.fallbackAddresses,
+  });
+  const live = vaults
+    .map((v) => v.quote)
+    .filter(
+      (q) =>
+        q.offered > 0n &&
+        q.offerUntilMs > nowMs &&
+        q.series.expiryMs > nowMs &&
+        (!options?.seriesHash || q.seriesHash === options.seriesHash),
+    );
+  const start = options?.cursor ?? 0;
+  const limit = options?.limit ?? 50;
+  const page = live.slice(start, start + limit);
+  return {
+    offers: page,
+    nextCursor: start + limit < live.length ? start + limit : null,
+  };
+}
+
+export type WalletOptionHolding = {
+  seriesHash: string;
+  optionTokenName: string;
+  unit: string;
+  quantity: bigint;
+};
+
+/** Read a wallet's Selo option holdings and its own staked vaults. */
+export async function getWalletPositions(
+  fetcher: IFetcher,
+  walletAddress: string,
+  vaultPolicyId: string,
+  vaultAddressForWallet: string,
+): Promise<{
+  options: WalletOptionHolding[];
+  vaults: Array<{ utxo: UTxO; quote: Quote }>;
+}> {
+  const [walletUtxos, vaultResults] = await Promise.all([
+    fetcher.fetchAddressUTxOs(walletAddress),
+    discoverVaultsAtAddresses(fetcher, [vaultAddressForWallet], vaultPolicyId),
+  ]);
+
+  const byUnit = new Map<string, bigint>();
+  for (const u of walletUtxos) {
+    for (const a of u.output.amount) {
+      if (a.unit.startsWith(vaultPolicyId)) {
+        const nameHex = a.unit.slice(vaultPolicyId.length);
+        if (nameHex.length === 58 && nameHex.startsWith(OPTION_PREFIX)) {
+          byUnit.set(a.unit, (byUnit.get(a.unit) ?? 0n) + BigInt(a.quantity));
+        }
+      }
+    }
+  }
+
+  const options: WalletOptionHolding[] = [...byUnit.entries()].map(
+    ([unit, quantity]) => {
+      const optionTokenName = unit.slice(vaultPolicyId.length);
+      return {
+        seriesHash: optionTokenName.slice(2),
+        optionTokenName,
+        unit,
+        quantity,
+      };
+    },
+  );
+
+  return { options, vaults: vaultResults };
+}
+
+export type VerifiedGrant = {
+  utxo: UTxO;
+  beneficiary: Credential;
+  locker: Credential;
+  optionUnit: string;
+  seriesHash: string;
+  total: bigint;
+  remaining: bigint;
+  startTimeMs: bigint;
+  endTimeMs: bigint;
+  recoveryTimeMs: bigint;
+};
+
+/** Inspect ContractsLibrary linear vesting UTxOs that hold Selo options. */
+export async function getGrants(
+  fetcher: IFetcher,
+  vaultPolicyId: string,
+  networkId: 0 | 1 = 0,
+): Promise<VerifiedGrant[]> {
+  const addr = vestingScriptAddress(networkId);
+  const utxos = await fetcher.fetchAddressUTxOs(addr);
+  const grants: VerifiedGrant[] = [];
+
+  for (const utxo of utxos) {
+    if (!utxo.output.plutusData) continue;
+    try {
+      const json = deserializeDatum<PlutusJson>(utxo.output.plutusData);
+      if (constrIndex(json) !== 0 || (json.fields?.length ?? 0) !== 6) continue;
+      const [benRaw, lockRaw, listRaw, startRaw, endRaw, recRaw] = json.fields!;
+      const beneficiary = decodeCredentialJson(benRaw);
+      const locker = decodeCredentialJson(lockRaw);
+      const listField = (listRaw as unknown as { list?: PlutusJson[] })?.list;
+      if (!Array.isArray(listField) || listField.length !== 1) continue;
+      const item = listField[0]!;
+      if (constrIndex(item) !== 0 || (item.fields?.length ?? 0) !== 3) continue;
+      const policy = item.fields![0]?.bytes;
+      const name = item.fields![1]?.bytes;
+      const total = item.fields![2]?.int;
+      if (
+        policy !== vaultPolicyId ||
+        !name ||
+        name.length !== 58 ||
+        !name.startsWith(OPTION_PREFIX) ||
+        total === undefined
+      ) {
+        continue;
+      }
+      const optionUnit = policy + name;
+      grants.push({
+        utxo,
+        beneficiary,
+        locker,
+        optionUnit,
+        seriesHash: name.slice(2),
+        total: BigInt(total),
+        remaining: qtyOfUnit(utxo, optionUnit),
+        startTimeMs: BigInt(startRaw!.int!),
+        endTimeMs: BigInt(endRaw!.int!),
+        recoveryTimeMs: BigInt(recRaw!.int!),
+      });
+    } catch {
+      continue;
+    }
+  }
+
+  return grants;
+}
+
+/** Idempotent transaction status check by hash. */
+export async function getTxStatus(
+  fetcher: IFetcher,
+  txHash: string,
+): Promise<TxStatus> {
+  try {
+    const utxos = await fetcher.fetchUTxOs(txHash);
+    return utxos.length > 0 ? "confirmed" : "pending";
+  } catch {
+    return "pending";
+  }
+}
