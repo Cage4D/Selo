@@ -43,6 +43,11 @@ attack: build
     @echo '{{BOLD + CYAN}}▶ attack · running adversarial security suite on Yaci DevKit{{NORMAL}}'
     @sh devnet/scripts/with-devnet.sh sh -c 'cd off-chain && npx tsx src/attack.ts'
 
+deploy-preprod delay="600000": build
+    @echo '{{BOLD + CYAN}}▶ deploy-preprod · launching Settings and publishing reference scripts{{NORMAL}}'
+    @just -f off-chain/Justfile settings-init {{delay}}
+    @just -f off-chain/Justfile deploy-refs
+
 clean:
     just -f on-chain/Justfile clean
     just -f off-chain/Justfile clean

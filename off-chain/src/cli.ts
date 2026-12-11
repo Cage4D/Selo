@@ -3,22 +3,28 @@ import { deserializeAddress } from "@meshsdk/core";
 import {
   ADA_ASSET,
   applyVaultScript,
+  beaconTokenName,
   chainTime,
   defaultDevnetSeloParams,
   defaultPreprodSeloParams,
   type DeploymentManifest,
   discoverAllVaults,
+  discoverVaultsAtAddresses,
   getBundledSeloValidators,
   getFaucetScript,
   getVault,
   hasBundledBlueprint,
   launchSettings,
+  optionTokenName,
   pinnedVestingHash,
   reduceFraction,
+  seriesHash,
   settingsRefFor,
   summarizeSeries,
   toJsonDto,
   unitToAsset,
+  validateSeloParams,
+  type SeriesTerms,
 } from "./index.js";
 import {
   createSeloClientFromManifest,
@@ -34,6 +40,10 @@ import {
   waitForTx,
   waitUntil,
 } from "./node.js";
+
+/** Standing Preprod series expiry: 31 January 2027 08:00:00 UTC. */
+const STANDING_EXPIRY_MS = 1_801_382_400_000n;
+const TWENTY_THREE_HOURS_MS = 23 * 3_600_000;
 
 function manifestPath(env: SeloEnv): string {
   return env.provider.kind === "yaci"
@@ -131,7 +141,7 @@ async function cmdSettingsInit(applyDelay: number): Promise<void> {
   const appliedFaucet = getFaucetScript();
 
   const manifest: DeploymentManifest = {
-    network: isDevnet ? "devnet" : (env.network === "preview" ? "preview" : "preprod"),
+    network: isDevnet ? "devnet" : env.network === "preview" ? "preview" : "preprod",
     settings: {
       seedUtxo: deployment.seedUtxo,
       authKeyHash: deployment.authKeyHash,
@@ -204,6 +214,59 @@ async function cmdSetPaused(paused: boolean): Promise<void> {
   await applyTx.submit();
   await waitForTx(provider, applyTx.txHash, address);
   console.log(`Applied paused=${paused}: ${applyTx.txHash}`);
+}
+
+async function cmdSettingsPropose(args: string[]): Promise<void> {
+  const [feeBpsStr, minDurStr, maxDurStr, minDepStr, pausedStr] = args;
+  if (!feeBpsStr) {
+    throw new Error(
+      "usage: settings-propose <feeBps> [minDurationMs] [maxDurationMs] [minDepositLovelace] [paused=false]",
+    );
+  }
+  const { settings, provider, wallet } = await connectManifest();
+  const state = await settings.read();
+  const nextParams = {
+    ...state.current,
+    feeBps: BigInt(feeBpsStr),
+    minDurationMs: minDurStr ? BigInt(minDurStr) : state.current.minDurationMs,
+    maxDurationMs: maxDurStr ? BigInt(maxDurStr) : state.current.maxDurationMs,
+    minDepositLovelace: minDepStr
+      ? BigInt(minDepStr)
+      : state.current.minDepositLovelace,
+    paused: pausedStr !== undefined ? pausedStr === "true" : state.current.paused,
+  };
+  validateSeloParams(nextParams);
+
+  const proposal = await settings.propose(nextParams);
+  await proposal.built.sign();
+  await proposal.built.submit();
+  await waitForTx(provider, proposal.built.txHash, await wallet.getChangeAddress());
+  console.log(`Settings change proposed: ${proposal.built.txHash}`);
+  console.log(
+    `  Earliest apply time: ${new Date(proposal.applyAfter).toISOString()} (${proposal.applyAfter})`,
+  );
+  console.log("  Proposed params:", toJsonDto(nextParams));
+}
+
+async function cmdSettingsApply(): Promise<void> {
+  const { settings, provider, wallet } = await connectManifest();
+  const state = await settings.read();
+  if (!state.pending) {
+    throw new Error("No pending Settings proposal to apply.");
+  }
+  const now = await chainTime(provider);
+  if (now < state.pending.applyAfter) {
+    console.log(
+      `Waiting until ${new Date(state.pending.applyAfter).toISOString()} to apply pending proposal…`,
+    );
+    await waitUntil(provider, state.pending.applyAfter);
+  }
+  const built = await settings.apply();
+  await built.sign();
+  await built.submit();
+  await waitForTx(provider, built.txHash, await wallet.getChangeAddress());
+  console.log(`Settings change applied: ${built.txHash}`);
+  console.log("  Current params:", toJsonDto((await settings.read()).current));
 }
 
 async function cmdDeployRefs(): Promise<void> {
@@ -303,6 +366,206 @@ async function cmdWrite(args: string[]): Promise<void> {
   await waitForTx(provider, built.txHash, await wallet.getChangeAddress());
   console.log(`Write (${kind}) confirmed: ${built.txHash}`);
   console.log(JSON.stringify(toJsonDto(intent), null, 2));
+}
+
+async function cmdGrant(args: string[]): Promise<void> {
+  const [
+    beneficiaryAddr,
+    lotsStr,
+    strikeNumStr,
+    strikeDenStr,
+    startSecStr,
+    endSecStr,
+    expirySecStr,
+    recoverySecStr,
+  ] = args;
+  if (!beneficiaryAddr || !lotsStr || !strikeNumStr || !strikeDenStr) {
+    throw new Error(
+      "usage: grant <beneficiaryBech32> <lots> <strikeNum> <strikeDen> [startOffsetSec=120] [endOffsetSec=900] [expiryOffsetSec=2400] [recoveryOffsetSec=3000]",
+    );
+  }
+  const { client, provider, wallet, manifest } = await connectManifest();
+  const { pubKeyHash } = deserializeAddress(beneficiaryAddr);
+  if (!pubKeyHash) {
+    throw new Error("Beneficiary address must carry a payment key hash.");
+  }
+  const now = client.alignSlotStart(await chainTime(provider));
+  const startTimeMs = BigInt(client.alignSlotStart(now + Number(startSecStr ?? "120") * 1000));
+  const endTimeMs = BigInt(client.alignSlotStart(now + Number(endSecStr ?? "900") * 1000));
+  const expiryMs = BigInt(client.alignSlotStart(now + Number(expirySecStr ?? "2400") * 1000));
+  const recoveryTimeMs = BigInt(
+    client.alignSlotStart(now + Number(recoverySecStr ?? "3000") * 1000),
+  );
+  const { num: strikeNum, den: strikeDen } = reduceFraction(
+    BigInt(strikeNumStr),
+    BigInt(strikeDenStr),
+  );
+  const tproj = unitToAsset(manifest.faucet.tprojUnit);
+  const tusdm = unitToAsset(manifest.faucet.tusdmUnit);
+  const terms: SeriesTerms = {
+    collateral: tproj,
+    strike: tusdm,
+    lot: 1_000_000n,
+    strikeNum,
+    strikeDen,
+    expiryMs,
+  };
+
+  const { built, intent } = await client.buildGrant({
+    terms,
+    lots: BigInt(lotsStr),
+    beneficiary: { kind: "key", hash: pubKeyHash },
+    schedule: { startTimeMs, endTimeMs, recoveryTimeMs },
+  });
+  await built.sign();
+  await built.submit();
+  await waitForTx(provider, built.txHash, await wallet.getChangeAddress());
+  console.log(`Verified tPROJ WriteGrant confirmed: ${built.txHash}`);
+  console.log(JSON.stringify(toJsonDto(intent), null, 2));
+}
+
+async function cmdSeedPreprod(args: string[]): Promise<void> {
+  const lotsPerVault = BigInt(args[0] ?? "500");
+  const vaultsPerSeries = Number(args[1] ?? "4");
+  const { client, provider, wallet, manifest, path } = await connectManifest();
+  const address = await wallet.getChangeAddress();
+  const { stakeCredentialHash } = deserializeAddress(address);
+  const vaultAddr = client.vaultScript.addressWithStake(
+    stakeCredentialHash || undefined,
+    client.networkId,
+  );
+  const tusdm = unitToAsset(manifest.faucet.tusdmUnit);
+
+  const defs: Array<{
+    label: string;
+    terms: SeriesTerms;
+    premiumAsset: typeof ADA_ASSET;
+    premiumNum: bigint;
+  }> = [
+    {
+      label: "ADA-tUSDM Call 0.20 (31 Jan 2027)",
+      terms: {
+        collateral: ADA_ASSET,
+        strike: tusdm,
+        lot: 1_000_000n,
+        strikeNum: 1n,
+        strikeDen: 5n,
+        expiryMs: STANDING_EXPIRY_MS,
+      },
+      premiumAsset: ADA_ASSET,
+      premiumNum: 20_000n,
+    },
+    {
+      label: "ADA-tUSDM Call 0.25 (31 Jan 2027)",
+      terms: {
+        collateral: ADA_ASSET,
+        strike: tusdm,
+        lot: 1_000_000n,
+        strikeNum: 1n,
+        strikeDen: 4n,
+        expiryMs: STANDING_EXPIRY_MS,
+      },
+      premiumAsset: ADA_ASSET,
+      premiumNum: 15_000n,
+    },
+    {
+      label: "ADA-tUSDM Put 0.10 (31 Jan 2027)",
+      terms: {
+        collateral: tusdm,
+        strike: ADA_ASSET,
+        lot: 100_000n,
+        strikeNum: 10n,
+        strikeDen: 1n,
+        expiryMs: STANDING_EXPIRY_MS,
+      },
+      premiumAsset: tusdm,
+      premiumNum: 5_000n,
+    },
+  ];
+
+  const standing: DeploymentManifest["standing"] = [];
+  for (const def of defs) {
+    const sh = seriesHash(def.terms);
+    const bName = beaconTokenName(sh);
+    const oName = optionTokenName(sh);
+    console.log(`Seeding ${def.label} (${vaultsPerSeries} vaults x ${lotsPerVault} lots)…`);
+
+    for (let i = 0; i < vaultsPerSeries; i++) {
+      const now = client.alignSlotStart(await chainTime(provider));
+      const offerUntilMs = BigInt(client.alignSlotStart(now + TWENTY_THREE_HOURS_MS));
+      const { built } = await client.buildWrite({
+        terms: def.terms,
+        lots: lotsPerVault,
+        premiumAsset: def.premiumAsset,
+        premiumNum: def.premiumNum,
+        premiumDen: 1n,
+        offerUntilMs,
+      });
+      await built.sign();
+      await built.submit();
+      await waitForTx(provider, built.txHash, address);
+      console.log(`  vault ${i + 1}/${vaultsPerSeries}: ${built.txHash}`);
+    }
+
+    standing.push({
+      label: def.label,
+      seriesHash: sh,
+      optionUnit: manifest.vault.policyId + oName,
+      beaconUnit: manifest.vault.policyId + bName,
+      terms: toJsonDto(def.terms) as Record<string, unknown>,
+      vaultAddresses: [vaultAddr],
+    });
+  }
+
+  manifest.standing = standing;
+  saveManifest(manifest, path);
+  console.log(`Standing series recorded in ${path}.`);
+}
+
+async function cmdRenewQuotes(): Promise<void> {
+  const { client, provider, wallet, manifest } = await connectManifest();
+  const address = await wallet.getChangeAddress();
+  const { pubKeyHash, stakeCredentialHash } = deserializeAddress(address);
+  const myVaultAddr = client.vaultScript.addressWithStake(
+    stakeCredentialHash || undefined,
+    client.networkId,
+  );
+  const vaults = await discoverVaultsAtAddresses(
+    provider,
+    [myVaultAddr],
+    manifest.vault.policyId,
+  );
+  let renewed = 0;
+  for (const { utxo, quote } of vaults) {
+    if (
+      quote.datum.writer.kind !== "key" ||
+      quote.datum.writer.hash !== pubKeyHash ||
+      quote.offered === 0n
+    ) {
+      continue;
+    }
+    const now = client.alignSlotStart(await chainTime(provider));
+    const maxUntil = BigInt(client.alignSlotStart(now + TWENTY_THREE_HOURS_MS));
+    const nextUntil =
+      maxUntil < quote.series.expiryMs ? maxUntil : quote.series.expiryMs;
+    if (nextUntil <= BigInt(now + 120_000)) continue;
+
+    const { built } = await client.buildAmend({
+      vaultUtxo: utxo,
+      offered: quote.offered,
+      premiumNum: quote.premiumNum,
+      premiumDen: quote.premiumDen,
+      offerUntilMs: nextUntil,
+    });
+    await built.sign();
+    await built.submit();
+    await waitForTx(provider, built.txHash, address);
+    console.log(
+      `Renewed ${utxo.input.txHash}#${utxo.input.outputIndex} -> ${built.txHash} (until ${new Date(Number(nextUntil)).toISOString()})`,
+    );
+    renewed += 1;
+  }
+  console.log(`Renewed ${renewed} vault quote(s).`);
 }
 
 async function cmdBuy(refStr: string, lotsStr: string): Promise<void> {
@@ -406,6 +669,12 @@ async function main(): Promise<void> {
     case "settings-init":
       await cmdSettingsInit(Number(args[0] ?? "0"));
       break;
+    case "settings-propose":
+      await cmdSettingsPropose(args);
+      break;
+    case "settings-apply":
+      await cmdSettingsApply();
+      break;
     case "pause":
       await cmdSetPaused(true);
       break;
@@ -425,6 +694,15 @@ async function main(): Promise<void> {
     }
     case "write":
       await cmdWrite(args);
+      break;
+    case "grant":
+      await cmdGrant(args);
+      break;
+    case "seed-preprod":
+      await cmdSeedPreprod(args);
+      break;
+    case "renew-quotes":
+      await cmdRenewQuotes();
       break;
     case "buy":
       if (args.length < 2) throw new Error("usage: buy <txHash#ix> <lots>");
@@ -454,7 +732,7 @@ async function main(): Promise<void> {
       break;
     default:
       throw new Error(
-        `Unknown command "${command}". Use: status | settings-init | pause | unpause | deploy-refs | faucet | write | buy | exercise | close | collect | amend | reclaim | state`,
+        `Unknown command "${command}". Use: status | settings-init | settings-propose | settings-apply | pause | unpause | deploy-refs | faucet | write | grant | seed-preprod | renew-quotes | buy | exercise | close | collect | amend | reclaim | state`,
       );
   }
 }

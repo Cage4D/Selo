@@ -15,6 +15,12 @@ dev: _install
 settings-init delay="600000": _install
     npx tsx src/cli.ts settings-init {{delay}}
 
+settings-propose feeBps: _install
+    npx tsx src/cli.ts settings-propose {{feeBps}}
+
+settings-apply: _install
+    npx tsx src/cli.ts settings-apply
+
 pause: _install
     npx tsx src/cli.ts pause
 
@@ -23,6 +29,12 @@ unpause: _install
 
 deploy-refs: _install
     npx tsx src/cli.ts deploy-refs
+
+seed-preprod lots="500" vaults="4": _install
+    npx tsx src/cli.ts seed-preprod {{lots}} {{vaults}}
+
+renew-quotes: _install
+    npx tsx src/cli.ts renew-quotes
 
 faucet token="tUSDM" amount="1000000000": _install
     npx tsx src/cli.ts faucet {{token}} {{amount}}

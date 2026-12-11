@@ -531,7 +531,89 @@ async function findVaultInTx(
       await signSubmitWait(provider, exGrant.built, buyer.address);
 
       // =========================================================================
-      // Scenario 7: Paused Settings & Closed Settings — exits remain available (I12)!
+      // Scenario 8: Expired quote while series is still live + Amend renewal (I15)
+      // =========================================================================
+      const nowQ = clientA.alignSlotStart(await chainTime(provider));
+      const quoteTerms: SeriesTerms = {
+        collateral: ADA_ASSET,
+        strike: tusdm,
+        lot: 1_000_000n,
+        strikeNum: 1n,
+        strikeDen: 5n,
+        expiryMs: BigInt(clientA.alignSlotStart(nowQ + 600_000)),
+      };
+      const shortQuoteDeadline = BigInt(clientA.alignSlotStart(nowQ + 14_000));
+      const qWrite = await clientA.buildWrite({
+        terms: quoteTerms,
+        lots: 20n,
+        premiumAsset: ADA_ASSET,
+        premiumNum: 15_000n,
+        premiumDen: 1n,
+        offerUntilMs: shortQuoteDeadline,
+        txWindowMs: 5_000,
+      });
+      let qVault = await findVaultInTx(
+        provider,
+        await signSubmitWait(provider, qWrite.built, writerA.address),
+        policyId,
+      );
+      // Buy 5 lots before quote deadline
+      qVault = await findVaultInTx(
+        provider,
+        await signSubmitWait(
+          provider,
+          (await clientBuyer.buildBuy({ vaultUtxo: qVault, lots: 5n, txWindowMs: 5_000 })).built,
+          buyer.address,
+        ),
+        policyId,
+      );
+      // Wait strictly past offer_until while option expiry is still ~10 min away
+      await waitUntil(provider, Number(shortQuoteDeadline) + 2_000);
+      await expect(
+        clientBuyer.buildBuy({ vaultUtxo: qVault, lots: 5n }),
+      ).rejects.toThrow(/QUOTE_EXPIRED|expired/i);
+      // Exercise MUST still succeed even though quote expired!
+      qVault = await findVaultInTx(
+        provider,
+        await signSubmitWait(
+          provider,
+          (await clientBuyer.buildExercise({ vaultUtxo: qVault, lots: 2n })).built,
+          buyer.address,
+        ),
+        policyId,
+      );
+      // Writer renews quote deadline via Amend -> Buy succeeds again!
+      const nowRenew = clientA.alignSlotStart(await chainTime(provider));
+      qVault = await findVaultInTx(
+        provider,
+        await signSubmitWait(
+          provider,
+          (
+            await clientA.buildAmend({
+              vaultUtxo: qVault,
+              offered: 15n,
+              premiumNum: 18_000n,
+              premiumDen: 1n,
+              offerUntilMs: BigInt(clientA.alignSlotStart(nowRenew + 300_000)),
+            })
+          ).built,
+          writerA.address,
+        ),
+        policyId,
+      );
+      qVault = await findVaultInTx(
+        provider,
+        await signSubmitWait(
+          provider,
+          (await clientBuyer.buildBuy({ vaultUtxo: qVault, lots: 5n })).built,
+          buyer.address,
+        ),
+        policyId,
+      );
+
+      // =========================================================================
+      // Scenario 7 & 9 & 10: Paused Settings, Invalid Settings (W10), Closed
+      // Settings & Inline-Script Exit Fallback (no ref script, no Settings)!
       // =========================================================================
       const pauseProp = await settings.proposePaused(true, { ttlMs: 10_000 });
       await signSubmitWait(provider, pauseProp.built, admin.address);
@@ -539,7 +621,7 @@ async function findVaultInTx(
       await signSubmitWait(provider, await settings.apply(), admin.address);
       expect((await settings.read()).current.paused).toBe(true);
 
-      // Buy & Write refused while paused
+      // Buy refused while paused
       await expect(
         clientBuyer.buildBuy({ vaultUtxo: vaultB, lots: 1n }),
       ).rejects.toThrow();
@@ -556,14 +638,55 @@ async function findVaultInTx(
         policyId,
       );
 
-      // Close Settings completely (burn NFT), verify Collect & Reclaim still work with no Settings!
+      // Scenario 9 (W10): Propose invalid negative fee_bps with paused=false;
+      // new writes/buys fail on-chain while existing exits still succeed!
+      const curState = (await settings.read()).current;
+      const badProp = await settings.propose(
+        { ...curState, paused: false, feeBps: -1n },
+        { ttlMs: 10_000, skipValidationForTest: true },
+      );
+      await signSubmitWait(provider, badProp.built, admin.address);
+      await waitUntil(provider, badProp.applyAfter + 1_000);
+      await signSubmitWait(provider, await settings.apply(), admin.address);
+      await expect(
+        clientBuyer.buildBuy({ vaultUtxo: vaultB, lots: 1n }),
+      ).rejects.toThrow();
+
+      // Close Settings completely (burn NFT), verify Collect & Exercise still
+      // work with NO Settings AND NO reference scripts (inline script fallback)!
       await signSubmitWait(provider, await settings.close(), admin.address);
       await expect(settings.read()).rejects.toThrow();
-      const noSettingsWriterB = makeClient(writerB.wallet, false);
-      const collectNoSettings = await noSettingsWriterB.buildCollect({
+
+      const inlineNoSettingsWriterB = new SeloClient({
+        provider,
+        network,
+        wallet: writerB.wallet,
+        settings: undefined,
+        vaultParams,
+        vaultRefUtxo: undefined, // inline fallback!
+      });
+      const collectInline = await inlineNoSettingsWriterB.buildCollect({
         vaultUtxo: vaultB,
       });
-      await signSubmitWait(provider, collectNoSettings.built, writerB.address);
+      vaultB = await findVaultInTx(
+        provider,
+        await signSubmitWait(provider, collectInline.built, writerB.address),
+        policyId,
+      );
+
+      const inlineNoSettingsBuyer = new SeloClient({
+        provider,
+        network,
+        wallet: buyer.wallet,
+        settings: undefined,
+        vaultParams,
+        vaultRefUtxo: undefined, // inline fallback!
+      });
+      const exInline = await inlineNoSettingsBuyer.buildExercise({
+        vaultUtxo: vaultB,
+        lots: 5n,
+      });
+      await signSubmitWait(provider, exInline.built, buyer.address);
     },
     600_000,
   );
