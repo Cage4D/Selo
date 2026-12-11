@@ -81,7 +81,9 @@ export function defaultPreprodSeloParams(feeAddress: string): SeloParams {
     feeAddress,
     minDurationMs: 600_000n,
     maxDurationMs: MAX_DURATION_CAP_MS,
-    minDepositLovelace: 2_000_000n,
+    // Measured worst-case staked vault UTxO (beacon + strike + inline VaultDatum)
+    // requires 2,133,450 lovelace; 2.5 ADA gives clean headroom and returns at Reclaim.
+    minDepositLovelace: 2_500_000n,
   };
 }
 
@@ -92,7 +94,7 @@ export function defaultDevnetSeloParams(feeAddress: string): SeloParams {
     feeAddress,
     minDurationMs: 10_000n,
     maxDurationMs: MAX_DURATION_CAP_MS,
-    minDepositLovelace: 2_000_000n,
+    minDepositLovelace: 2_500_000n,
   };
 }
 
@@ -226,6 +228,9 @@ export async function launchSettings(
     },
     applyAuth: { kind: "key", hash: authKeyHash },
     networkId: netId,
+    // Selo's ProtocolSettings carries 6 fields (and both `current` + `next`
+    // during `propose`), which requires > 2 ADA min-UTxO.
+    minUtxoLovelace: 3_000_000n,
   });
   const built = await builder.build(parts, { payer: input.wallet });
   return { built, deployment, params };

@@ -86,7 +86,8 @@ const GRANT_LABEL = "selo_grant";
 const RECIPIENT_LABEL = "selo_recipient";
 
 export const DEFAULT_TX_WINDOW_MS = 60_000;
-export const DEFAULT_MIN_UTXO_ADA = 1_500_000n;
+export const DEFAULT_MIN_UTXO_ADA = 2_000_000n;
+export const DEFAULT_ADA_FEE_MIN_UTXO = 1_500_000n;
 
 function scriptInput(
   script: PlutusScript,
@@ -267,8 +268,9 @@ export function writeParts(p: WritePartsParams): {
   ];
 
   if (fee > 0n) {
+    const adaFloor = p.feeSupportLovelace ?? DEFAULT_ADA_FEE_MIN_UTXO;
     const feeVal: Record<string, bigint> = isAda(p.terms.collateral)
-      ? { lovelace: fee > (p.feeSupportLovelace ?? 1_000_000n) ? fee : (p.feeSupportLovelace ?? 1_000_000n) }
+      ? { lovelace: fee > adaFloor ? fee : adaFloor }
       : {
           lovelace: p.feeSupportLovelace ?? DEFAULT_MIN_UTXO_ADA,
           [assetToUnit(p.terms.collateral)]: fee,
@@ -436,7 +438,12 @@ export function writeGrantParts(p: WriteGrantPartsParams): {
             label: FEE_LABEL,
             address: p.settingsParams.feeAddress,
             value: isAda(p.terms.collateral)
-              ? { lovelace: fee > (p.feeSupportLovelace ?? 1_000_000n) ? fee : (p.feeSupportLovelace ?? 1_000_000n) }
+              ? {
+                  lovelace:
+                    fee > (p.feeSupportLovelace ?? DEFAULT_ADA_FEE_MIN_UTXO)
+                      ? fee
+                      : (p.feeSupportLovelace ?? DEFAULT_ADA_FEE_MIN_UTXO),
+                }
               : {
                   lovelace: p.feeSupportLovelace ?? DEFAULT_MIN_UTXO_ADA,
                   [assetToUnit(p.terms.collateral)]: fee,
@@ -1113,6 +1120,7 @@ export class SeloClient {
     vaultUtxo: UTxO;
     lots: bigint;
     recipientAddress?: string;
+    txWindowMs?: number;
   }): Promise<BuiltIntentTx> {
     if (!input.vaultUtxo.output.plutusData) {
       throw new SeloError("STALE_INPUT", "Vault UTxO is missing an inline datum.");
@@ -1135,7 +1143,11 @@ export class SeloClient {
 
     const { changeAddress } = await this.builder.readPayer(this.wallet);
     const recipient = input.recipientAddress ?? changeAddress;
-    const validUntilMs = this.alignSlotStart(Number(deadlineMs));
+    // Clamp TTL to txWindowMs so Plutus slot-to-POSIX translation stays within
+    // the node's Ouroboros forecast horizon while satisfying `hi <= deadline`.
+    const maxTtlMs = BigInt(now + (input.txWindowMs ?? DEFAULT_TX_WINDOW_MS));
+    const cappedUntil = deadlineMs < maxTtlMs ? deadlineMs : maxTtlMs;
+    const validUntilMs = this.alignSlotStart(Number(cappedUntil));
 
     const { parts, premiumAmount, optionUnit } = buyParts({
       vaultScript: this.vaultScript,
@@ -1179,6 +1191,7 @@ export class SeloClient {
     vaultUtxo: UTxO;
     lots: bigint;
     recipientAddress?: string;
+    txWindowMs?: number;
   }): Promise<BuiltIntentTx> {
     if (!input.vaultUtxo.output.plutusData) {
       throw new SeloError("STALE_INPUT", "Vault UTxO is missing an inline datum.");
@@ -1191,7 +1204,9 @@ export class SeloClient {
 
     const { changeAddress } = await this.builder.readPayer(this.wallet);
     const recipient = input.recipientAddress ?? changeAddress;
-    const validUntilMs = this.alignSlotStart(Number(datum.terms.expiryMs));
+    const maxTtlMs = BigInt(now + (input.txWindowMs ?? DEFAULT_TX_WINDOW_MS));
+    const cappedUntil = datum.terms.expiryMs < maxTtlMs ? datum.terms.expiryMs : maxTtlMs;
+    const validUntilMs = this.alignSlotStart(Number(cappedUntil));
 
     const { parts, strikeAmount, collateralReleased, optionUnit } = exerciseParts({
       vaultScript: this.vaultScript,

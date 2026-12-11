@@ -1,4 +1,5 @@
 import {
+  applyCborEncoding,
   applyParamsToScript,
   type PlutusScript,
   resolveScriptHash,
@@ -130,8 +131,9 @@ export function getFaucetScript(blueprint?: Blueprint): AppliedFaucetScript {
   const { faucet } = blueprint
     ? getSeloValidators(blueprint)
     : getBundledSeloValidators();
-  const script: PlutusScript = { code: faucet, version: LANGUAGE_VERSION };
-  const policyId = resolveScriptHash(faucet, LANGUAGE_VERSION);
+  const code = applyCborEncoding(faucet);
+  const script: PlutusScript = { code, version: LANGUAGE_VERSION };
+  const policyId = resolveScriptHash(code, LANGUAGE_VERSION);
   return {
     script,
     policyId,
