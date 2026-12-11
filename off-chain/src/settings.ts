@@ -44,7 +44,10 @@ import { findSettingsUtxo, type GiftCardProvider, type SettingsRef } from "./con
 
 /**
  * How long a propose transaction stays valid. It must outlast block production
- * (about 20 s on public networks) plus submission; apply waits for it to end.
+ * (about 20 s on public networks) plus submission; apply waits for it to end,
+ * because the library sets `nextApply = validFrom + ttl + applyDelay`. A local
+ * devnet forges blocks about every second, so its tests pass a shorter
+ * `proposeTtlMs` to `ProtocolSettings` instead of idling here per change.
  */
 export const PROPOSE_TTL_MS = 180_000;
 
@@ -236,10 +239,18 @@ export class ProtocolSettings {
   private readonly input: SettingsInput;
   private readonly deployment: SettingsDeployment;
   private readonly builder: TxBuilder;
+  private readonly proposeTtlMs: number;
 
-  constructor(input: SettingsInput & { deployment: SettingsDeployment }) {
+  constructor(
+    input: SettingsInput & {
+      deployment: SettingsDeployment;
+      /** Propose validity window in ms (default `PROPOSE_TTL_MS`). */
+      proposeTtlMs?: number;
+    },
+  ) {
     this.input = input;
     this.deployment = input.deployment;
+    this.proposeTtlMs = input.proposeTtlMs ?? PROPOSE_TTL_MS;
     this.ref = settingsRefFor(input.deployment, networkConfig(input.network).networkId);
     this.builder = new TxBuilder({ network: input.network, provider: input.provider });
   }
@@ -275,7 +286,7 @@ export class ProtocolSettings {
     const timing = {
       validFrom,
       applyDelay: this.deployment.applyDelay,
-      ttlMs: PROPOSE_TTL_MS,
+      ttlMs: this.proposeTtlMs,
     };
     const parts = proposeParts({
       ...timing,

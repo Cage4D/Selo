@@ -18,7 +18,7 @@ Environment: macOS (Apple Silicon), Node 24, Aiken v1.1.24 (Homebrew), Yaci DevK
 4. **`yaci-devkit --help` starts the CLI** instead of printing help.
 5. **The macOS cardano-node download is x86_64** (`cardano-node-11.0.1-macos-amd64`), so it needs Rosetta on Apple Silicon.
 6. **Yaci writes runtime files into the working directory** (`logs/`, `yaci-cli.history`, `.yaci-devnet.log`), and the scaffold's `.gitignore` doesn't cover them.
-7. **The scaffold's off-chain devnet integration test is slow:** 373 s of a 407 s `just test`, on a devnet that was already downloaded. We haven't looked into why yet.
+7. **The scaffold's off-chain devnet integration test is slow:** 373 s of a 407 s `just test` locally. On a GitHub runner it hit vitest's 600 s timeout and failed CI. The cause: `off-chain/src/settings.ts` hard-codes `PROPOSE_TTL_MS = 180_000`, the library sets `nextApply = validFrom + ttl + applyDelay`, and the test proposes twice, so it idles 360 s even with `applyDelay = 0`. We made the window a `ProtocolSettings` option and used 30 s on the devnet: the test now takes 76 s.
 8. **Homebrew's Aiken build reports `v1.1.24+unknown`.** That changes the compiler string in `plutus.json` compared with an `aikup` build (`+bacbeb3`). Script hashes are unaffected, but a committed blueprint changes between machines.
 
 ## Suggestions
@@ -27,3 +27,4 @@ Environment: macOS (Apple Silicon), Node 24, Aiken v1.1.24 (Homebrew), Yaci DevK
 - Ship a `just -f devnet/Justfile fetch` (or make `doctor` pre-download), and give the first run a longer readiness timeout.
 - Verify downloads (size or checksum) and resume or discard partial archives.
 - Add Yaci's runtime files to the generated `.gitignore`.
+- Make the Settings propose window a parameter in the scaffold, and use a short one in the devnet test.
