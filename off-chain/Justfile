@@ -39,6 +39,12 @@ renew-quotes: _install
 faucet token="tUSDM" amount="1000000000": _install
     npx tsx src/cli.ts faucet {{token}} {{amount}}
 
+wallet-init: _install
+    npx tsx src/wallet-init.ts
+
+preprod-evidence: _install
+    npx tsx src/preprod-evidence.ts
+
 state: _install
     npx tsx src/cli.ts state
 

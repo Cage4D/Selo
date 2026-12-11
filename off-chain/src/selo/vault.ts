@@ -959,7 +959,11 @@ export class SeloClient {
         "Wallet change address does not have a payment key hash.",
       );
     }
-    const seedInput = utxos[0]!;
+    const spendable = utxos.filter((u) => !u.script);
+    if (spendable.length === 0) {
+      throw new SeloError("INSUFFICIENT_FUNDS", "Wallet has no spendable non-script UTxOs.");
+    }
+    const seedInput = spendable[0]!;
     const seedUtxo = toMeshUtxo(seedInput);
     return {
       changeAddress,

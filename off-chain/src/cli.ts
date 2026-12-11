@@ -270,10 +270,15 @@ async function cmdSettingsApply(): Promise<void> {
 }
 
 async function cmdDeployRefs(): Promise<void> {
-  const { client, provider, wallet, manifest, path } = await connectManifest();
+  const { client, provider, wallet, env, manifest, path } = await connectManifest();
   const address = await wallet.getChangeAddress();
 
-  const vaultRef = await client.buildDeployRefScript("vault", address);
+  const holderAddr =
+    env.provider.kind === "yaci"
+      ? address
+      : "addr_test1vqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqd9tg5t";
+
+  const vaultRef = await client.buildDeployRefScript("vault", holderAddr);
   await vaultRef.built.sign();
   await vaultRef.built.submit();
   await waitForTx(provider, vaultRef.built.txHash, address);
@@ -282,7 +287,7 @@ async function cmdDeployRefs(): Promise<void> {
   if (!vOut) throw new Error("Failed to locate deployed vault reference script UTxO.");
   manifest.vault.refUtxo = vOut.input;
 
-  const faucetRef = await client.buildDeployRefScript("faucet", address);
+  const faucetRef = await client.buildDeployRefScript("faucet", holderAddr);
   await faucetRef.built.sign();
   await faucetRef.built.submit();
   await waitForTx(provider, faucetRef.built.txHash, address);

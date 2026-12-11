@@ -1,0 +1,134 @@
+{
+  "network": "preprod",
+  "settings": {
+    "seedUtxo": {
+      "txHash": "1cf29199a67f2212a2233f8de72182e377a147fc9110167d944e8f74e633623f",
+      "outputIndex": 0
+    },
+    "authKeyHash": "72a990957351fb4fe74c6c98c0a8c12800f03800593e54d377c30684",
+    "applyDelay": 600000,
+    "policyId": "d2e55564956e563b8d94e6bb2f89069fcbbe87b549e0f6683fe6aada",
+    "tokenName": "73657474696e6773",
+    "address": "addr_test1wrfw24tyj4h9vwudjnntktufq60uh058k4y7pang8ln24kshk2y27"
+  },
+  "vault": {
+    "policyId": "895987408561cd33d7141610d2e59a0728660f5213b303747302c1c8",
+    "enterpriseAddress": "addr_test1wzy4np6qs4su6v7hzstpp5h9ngrjses02gfmxqm5wvpvrjqr56xv4",
+    "params": {
+      "vestingHash": "22de5b9b3db7c2e9f7cef943d5c8a6e667193114328c9676276a8bb1",
+      "maxOfferWindowMs": "86400000",
+      "minGrantBufferMs": "600000"
+    },
+    "refUtxo": {
+      "outputIndex": 0,
+      "txHash": "26e84ce0ae44cf3f580dc83188888a973ce615b648a135824ce538cf2b4e862c"
+    }
+  },
+  "faucet": {
+    "policyId": "ad9a0d579754020f412feae34dbed27dd2f8f6a3cc0ab688475fe9ca",
+    "tusdmTokenName": "745553444d",
+    "tprojTokenName": "7450524f4a",
+    "tusdmUnit": "ad9a0d579754020f412feae34dbed27dd2f8f6a3cc0ab688475fe9ca745553444d",
+    "tprojUnit": "ad9a0d579754020f412feae34dbed27dd2f8f6a3cc0ab688475fe9ca7450524f4a",
+    "refUtxo": {
+      "outputIndex": 0,
+      "txHash": "68f07a7f64aacf2cb39614a3ae834ce52d4c9320aacc60eb0f8122386ebd4354"
+    }
+  },
+  "feeAddress": "addr_test1qpe2nyy4wdglknl8f3kf3s9gcy5qpupcqpvnu4xnwlpsdppkm2pzh267gkmp4xvvnx9q830cu9mnqjvwcszda8tqe7asdesnc9",
+  "standing": [
+    {
+      "label": "ADA-tUSDM Call 0.20 (31 Jan 2027)",
+      "seriesHash": "280a3c36e8aec2f9ce02989c13ed5185826f8cc739a559889a48b66e",
+      "optionUnit": "895987408561cd33d7141610d2e59a0728660f5213b303747302c1c801280a3c36e8aec2f9ce02989c13ed5185826f8cc739a559889a48b66e",
+      "beaconUnit": "895987408561cd33d7141610d2e59a0728660f5213b303747302c1c800280a3c36e8aec2f9ce02989c13ed5185826f8cc739a559889a48b66e",
+      "terms": {
+        "collateral": {
+          "policyId": "",
+          "assetNameHex": ""
+        },
+        "strike": {
+          "policyId": "ad9a0d579754020f412feae34dbed27dd2f8f6a3cc0ab688475fe9ca",
+          "assetNameHex": "745553444d"
+        },
+        "lot": "1000000",
+        "strikeNum": "1",
+        "strikeDen": "5",
+        "expiryMs": "1801382400000"
+      },
+      "vaultAddresses": [
+        "addr_test1zzy4np6qs4su6v7hzstpp5h9ngrjses02gfmxqm5wvpvrjpkm2pzh267gkmp4xvvnx9q830cu9mnqjvwcszda8tqe7asu3u820"
+      ]
+    },
+    {
+      "label": "ADA-tUSDM Call 0.25 (31 Jan 2027)",
+      "seriesHash": "2764addeb0a0623548b2756accbc2a46674a019ce48998ac73147c75",
+      "optionUnit": "895987408561cd33d7141610d2e59a0728660f5213b303747302c1c8012764addeb0a0623548b2756accbc2a46674a019ce48998ac73147c75",
+      "beaconUnit": "895987408561cd33d7141610d2e59a0728660f5213b303747302c1c8002764addeb0a0623548b2756accbc2a46674a019ce48998ac73147c75",
+      "terms": {
+        "collateral": {
+          "policyId": "",
+          "assetNameHex": ""
+        },
+        "strike": {
+          "policyId": "ad9a0d579754020f412feae34dbed27dd2f8f6a3cc0ab688475fe9ca",
+          "assetNameHex": "745553444d"
+        },
+        "lot": "1000000",
+        "strikeNum": "1",
+        "strikeDen": "4",
+        "expiryMs": "1801382400000"
+      },
+      "vaultAddresses": [
+        "addr_test1zzy4np6qs4su6v7hzstpp5h9ngrjses02gfmxqm5wvpvrjpkm2pzh267gkmp4xvvnx9q830cu9mnqjvwcszda8tqe7asu3u820"
+      ]
+    },
+    {
+      "label": "ADA-tUSDM Put 0.10 (31 Jan 2027)",
+      "seriesHash": "c2e7f1a741fc54bd2f2af1d1cf92cf2288e44caa64a0876f37c55240",
+      "optionUnit": "895987408561cd33d7141610d2e59a0728660f5213b303747302c1c801c2e7f1a741fc54bd2f2af1d1cf92cf2288e44caa64a0876f37c55240",
+      "beaconUnit": "895987408561cd33d7141610d2e59a0728660f5213b303747302c1c800c2e7f1a741fc54bd2f2af1d1cf92cf2288e44caa64a0876f37c55240",
+      "terms": {
+        "collateral": {
+          "policyId": "ad9a0d579754020f412feae34dbed27dd2f8f6a3cc0ab688475fe9ca",
+          "assetNameHex": "745553444d"
+        },
+        "strike": {
+          "policyId": "",
+          "assetNameHex": ""
+        },
+        "lot": "100000",
+        "strikeNum": "10",
+        "strikeDen": "1",
+        "expiryMs": "1801382400000"
+      },
+      "vaultAddresses": [
+        "addr_test1zzy4np6qs4su6v7hzstpp5h9ngrjses02gfmxqm5wvpvrjpkm2pzh267gkmp4xvvnx9q830cu9mnqjvwcszda8tqe7asu3u820"
+      ]
+    }
+  ],
+  "evidence": {
+    "settingsInit": "78ff4a3ccec5ceae402ee9b81664e530df47ffdd1bb36978ab3ee8f26102729e",
+    "deployVaultRef": "26e84ce0ae44cf3f580dc83188888a973ce615b648a135824ce538cf2b4e862c",
+    "deployFaucetRef": "68f07a7f64aacf2cb39614a3ae834ce52d4c9320aacc60eb0f8122386ebd4354",
+    "faucetTusdm": "03d4fa487f43b4444d417b0834aa330986d2e34ea222ab2da95fddb98fff1fee",
+    "faucetTproj": "4fbbdae03bdd0a8d00b609ee6a59d35ab036371a6a8ddeb330edf3c0817cda28",
+    "expiredWrite": "81b3a8d046a1e00069956d5ea57dae06784815e0e83be8269ee032402d366d72",
+    "expiredBuy": "81e620dbb136a78909cf0ca5222769380eb392657bccae8d0b4511cb83ad330a",
+    "callWrite": "d4241d1f07d99977cad440e45ae131295b9ef897697faf9f904507468e91221b",
+    "callBuy": "2514e0e4c3d04ae0fd1ed7c42dabae254fd75ae5656447989a4b51d6d7c33caa",
+    "callExercise": "210adad2e8b85f40163743047ea0d7a987d95b873e16258c3af03e2b1f9455ed",
+    "callCollect": "65141567377e5d0706edf714c7fe82846fa20456e9d456e39e1590b2d9e0f1ea",
+    "callAmend": "c41572e38705d7837908bfc0b5c1ba990a9d17bd6ed0704b15415e33aa674ccf",
+    "callClose": "3f8817cdd3a57f46ead18f156edd3d95482a09ffd8c4153776f57a67a38f3f5b",
+    "callReclaim": "5fee3d37aebf8ce0640c211ec3cf0e1aab4bf7fc1bb61b57952d5aa7cba6cb67",
+    "putWrite": "cf884ec6ebe28952d936aaf59a5ceb85f305eccaacdd2cb230fa66ba171fa93e",
+    "putBuy": "39eed298c2bea54add25a289585833c4e7378b9e200721621686678ef00a3fef",
+    "putExercise": "1acbabd8788f3ecf443b87bc3a2980d22756b9c496fc7366c1c1e2d6ce07ab28",
+    "putReclaim": "42256f012acefa15efc4db702968d08d0e7bc829acd4d5273d5a4484d6caf3c8",
+    "grantWrite": "a49cf5e2439c76e8fd2d3e9b069673de7e418274174fb283164e0465ce0da517",
+    "grantClaim": "33e7f97bcfb3f75b3c55f576c9258721f4036280a397a7e4ba5af9be51919b68",
+    "grantExercise": "95121962e1cc1d1a3f4f45dc393e642d31e65f5747c6c71ae4fbab1ec07ceee1",
+    "expiredReclaim": "8ae9babf4eed6a6b77015901e75d35a0a0d611cc6512af77a83c4ec63c5f94b1"
+  }
+}
