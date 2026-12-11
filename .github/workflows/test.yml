@@ -1,0 +1,31 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Turn the devnet test's graceful skip into a failure, so a green run
+      # always means a real Yaci devnet came up and the integration test ran.
+      CARDANO_INIT_REQUIRE_DEVNET: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: aiken-lang/setup-aiken@v1
+        with:
+          version: v1.1.24
+      - uses: extractions/setup-just@v4
+      - name: Install Yaci DevKit
+        run: npm install -g @bloxbean/yaci-devkit@0.12.0
+      - name: just test
+        run: just test
