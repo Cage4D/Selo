@@ -4,67 +4,75 @@
 default:
     @just --list
 
-# --- On-chain (Aiken) ---
+# Build Aiken smart contracts and emit blueprint/plutus.json
 build-on-chain:
     @echo '{{BOLD + CYAN}}▶ on-chain · building · Aiken{{NORMAL}}'
     @just -f on-chain/Justfile build
 
+# Run Aiken unit, attack, and fuzz tests (782 checks)
 test-on-chain:
     @echo '{{BOLD + CYAN}}▶ on-chain · testing · Aiken{{NORMAL}}'
     @just -f on-chain/Justfile test
 
-# --- Off-chain (MeshJS) ---
+# Build browser-safe TypeScript SDK and CLI
 build-off-chain:
     @echo '{{BOLD + CYAN}}▶ off-chain · building · MeshJS{{NORMAL}}'
     @just -f off-chain/Justfile build
 
+# Run off-chain SDK unit tests
 test-off-chain:
     @echo '{{BOLD + CYAN}}▶ off-chain · testing · MeshJS{{NORMAL}}'
     @just -f off-chain/Justfile test
 
-# --- Frontend (Vite + React dApp) ---
+# Build the React + Vite web app
 build-frontend:
     @echo '{{BOLD + CYAN}}▶ frontend · building · Vite + React{{NORMAL}}'
     @just -f frontend/Justfile build
 
+# Run frontend unit tests
 test-frontend:
     @echo '{{BOLD + CYAN}}▶ frontend · testing · Vite + React{{NORMAL}}'
     @just -f frontend/Justfile test
 
-# Run the dApp locally against Preprod: PROVIDER_API_KEY=<Blockfrost preprod project id> just frontend
+# Start the local Preprod dApp (PROVIDER_API_KEY=preprod... just frontend)
 frontend:
     @just -f frontend/Justfile dev
 
-# --- Devnet (Yaci DevKit) ---
+# Run live Yaci DevKit integration tests (ephemeral local chain)
 test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
     @just -f devnet/Justfile test
 
-# --- Aggregate tasks ---
+# Build all components (on-chain -> off-chain -> frontend)
 build: build-on-chain build-off-chain build-frontend
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
 
+# Run all tests (Aiken, off-chain, frontend, and Yaci DevKit integration)
 test: build-on-chain test-on-chain test-off-chain test-frontend test-integration
     @echo '{{BOLD + GREEN}}  ✓  All tests passed  {{NORMAL}}'
 
-# --- Protocol verification workflows ---
+# Run both endings (Exercised and Expired) of a 100 ADA Call on Yaci DevKit
 replay: build
     @echo '{{BOLD + CYAN}}▶ replay · running two-ending lifecycle on Yaci DevKit{{NORMAL}}'
     @sh devnet/scripts/with-devnet.sh sh -c 'cd off-chain && npx tsx src/replay.ts'
 
+# Run 14 live adversarial attacks against Yaci DevKit and verify rejection
 attack: build
     @echo '{{BOLD + CYAN}}▶ attack · running adversarial security suite on Yaci DevKit{{NORMAL}}'
     @sh devnet/scripts/with-devnet.sh sh -c 'cd off-chain && npx tsx src/attack.ts'
 
+# Run B01-B05 scalability & contention benchmarks and update docs/BENCHMARKS.md
 benchmark: build
     @echo '{{BOLD + CYAN}}▶ benchmark · running local scalability workloads on Yaci DevKit{{NORMAL}}'
     @sh devnet/scripts/with-devnet.sh sh -c 'cd off-chain && npx tsx src/benchmark.ts'
 
+# Launch Preprod Settings and publish reference scripts
 deploy-preprod delay="600000": build
     @echo '{{BOLD + CYAN}}▶ deploy-preprod · launching Settings and publishing reference scripts{{NORMAL}}'
     @just -f off-chain/Justfile settings-init {{delay}}
     @just -f off-chain/Justfile deploy-refs
 
+# Remove all build artifacts and blueprint/plutus.json
 clean:
     just -f on-chain/Justfile clean
     just -f off-chain/Justfile clean

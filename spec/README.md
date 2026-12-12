@@ -4,4 +4,4 @@ This folder holds the **specification** of Selo: what the protocol does and why 
 
 ## Documents
 
-- [`selo.md`](selo.md): normative specification of the Selo options issuance, settlement, Settings integration, and vested grant protocol (actors, assets, state model, action set, invariants I1–I16, and threat model).
+- [`selo.md`](selo.md): normative specification of the Selo options issuance, settlement, secondary resale listing, Settings integration, and vested grant protocol (actors, assets, state model, action set, invariants I1–I18, and threat model).

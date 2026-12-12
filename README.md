@@ -39,10 +39,10 @@ The same contract powers three everyday use cases:
 Make sure you have [Aiken](https://aiken-lang.org), Node.js 22+, [`just`](https://just.systems), and [Yaci DevKit](https://devkit.yaci.xyz) installed.
 
 ```bash
-# 1. Build the smart contracts and TypeScript SDK
+# 1. Build the smart contracts, TypeScript SDK, and web app
 just build
 
-# 2. Run the full test suite (782 contract checks, SDK tests, and live local Cardano devnet)
+# 2. Run the full test suite (782 contract checks, 13 SDK tests, 16 frontend tests, and live local devnet)
 CARDANO_INIT_REQUIRE_DEVNET=1 just test
 
 # 3. Watch a full option play out both ways — Exercised and Expired — on a local devnet
@@ -144,7 +144,7 @@ For the full rulebook, attack transcripts, and measured benchmarks, see:
 
 ## Business Model
 
-Selo charges a **0.05% (5 basis points)** fee on the collateral locked when a vault is created (hard-capped at 1% on-chain; buyers pay no protocol fee). Because Cardano requires a small minimum ADA balance on any transaction output, very small test vaults pay a higher effective percentage — the SDK surfaces this clearly before signing. Demo tokens (`tUSDM`, `tPROJ`) and test ADA are completely free and have no real-world value.
+Selo charges a small fee on the collateral locked when a vault is created — starting at **0.05% (5 basis points)**, currently **0.06% (6 bps)** on Preprod following our live timelocked governance test, and hard-capped at 1% on-chain (buyers pay no protocol fee). Because Cardano requires a small minimum ADA balance on any transaction output, very small test vaults pay a higher effective percentage — the SDK and web app surface this clearly before signing. Demo tokens (`tUSDM`, `tPROJ`) and test ADA are completely free and have no real-world value.
 
 ---
 
@@ -173,8 +173,15 @@ Selo/
 ├── devnet/         Automated Yaci DevKit integration, replay, and attack scripts
 ├── blueprint/      Compiled CIP-57 Plutus blueprint connecting on-chain and off-chain
 ├── spec/           Plain-Markdown protocol specification
-└── docs/           Security matrix, execution budgets, and DevX feedback
+└── docs/           Security matrix, scalability benchmarks, execution budgets, and DevX feedback
 ```
+
+---
+
+## Team
+
+- **Johnny (`@Cage4D`)** — On-chain Aiken smart contracts, off-chain MeshJS SDK & CLI, devnet/attack/benchmark harnesses, and Cardano Preprod deployment.
+- **Enoch (`@Enoch208`)** — Frontend React + Vite dApp, CIP-30 wallet integration, and key-hiding provider proxy.
 
 ---
 
