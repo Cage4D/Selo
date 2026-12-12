@@ -93,7 +93,7 @@ function Guide() {
         <Step n={4} done={!!series && series.length > 0}>Browse live series in <Link to="/markets">Markets</Link>.</Step>
         <Step n={5} done={holdsOption}>Open a call series and <b>buy 1 lot</b>. You will see exactly what the transaction does before you sign.</Step>
         <Step n={6} done={false}><b>Exercise</b> it from <Link to="/portfolio">Portfolio</Link>: pay the strike in tUSDM, receive the ADA from the vault.</Step>
-        <Step n={7} done={false}><Link to="/write">Write</Link> your own covered call, then check the contracts and live evidence under <Link to="/protocol">Protocol</Link>.</Step>
+        <Step n={7} done={false}><Link to="/write">Write</Link> your own covered call. Then see the other ending: an option that expired unexercised and its reclaim, under <Link to="/markets">Markets</Link> → Both endings, with the contracts and live settings under <Link to="/protocol">Protocol</Link>.</Step>
       </ol>
     </section>
   );
