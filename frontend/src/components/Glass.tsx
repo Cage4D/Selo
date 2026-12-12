@@ -77,7 +77,7 @@ export function useMotion() {
 export function Glass({ motion, spiral = false }: { motion: ReturnType<typeof useMotion>; spiral?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const space = useRef<HTMLDivElement>(null);
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState<boolean>();
   const playback = useRef<(paused: boolean) => void>(undefined);
 
   useEffect(() => {
@@ -156,21 +156,9 @@ export function Glass({ motion, spiral = false }: { motion: ReturnType<typeof us
 
   return (
     <div ref={space} className={spiral ? "vortex" : "glass"}>
-      {!ready && !spiral && <img aria-hidden="true" src="/art/strands.svg" alt="" />}
-      {!ready && spiral && <div className="vortex-fallback" aria-hidden="true">
-        <svg viewBox="-500 -500 1000 1000" style={{ animationPlayState: motion.paused ? "paused" : "running" }}>
-          <defs>
-            <linearGradient id="fold">
-              <stop stopColor="currentColor" stopOpacity="0" />
-              <stop offset=".48" stopColor="currentColor" />
-              <stop offset="1" stopColor="currentColor" stopOpacity="0" />
-            </linearGradient>
-          </defs>
-          {Array.from({ length: 12 }, (_, i) =>
-            <path key={i} transform={`rotate(${i * 30})`} fill="url(#fold)"
-              d="M60 0Q130 -220 490 -70Q145 -185 60 0" />
-          )}
-        </svg>
+      {ready === false && !spiral && <img aria-hidden="true" src="/art/strands.webp" alt="" />}
+      {ready === false && spiral && <div className="vortex-fallback" aria-hidden="true">
+        <img src="/art/vortex.webp" alt="" style={{ animationPlayState: motion.paused ? "paused" : "running" }} />
       </div>}
       <canvas ref={canvas} aria-hidden="true" style={{ opacity: ready ? 1 : 0 }} />
     </div>

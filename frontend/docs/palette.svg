@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 154" role="img" aria-labelledby="title">
+  <title id="title">Selo palette. Ink, paper, cobalt, call teal and put violet.</title>
+  <clipPath id="strip"><rect width="900" height="154" rx="16"/></clipPath>
+  <g clip-path="url(#strip)">
+    <path fill="#101b36" d="M0 0h180v154H0z"/>
+    <path fill="#f7f9fd" d="M180 0h180v154H180z"/>
+    <path fill="#294bcc" d="M360 0h180v154H360z"/>
+    <path fill="#116466" d="M540 0h180v154H540z"/>
+    <path fill="#65439a" d="M720 0h180v154H720z"/>
+    <g font-family="Geist, Helvetica Neue, Arial, sans-serif" fill="white" font-size="20" font-weight="500">
+      <text x="18" y="101">Ink</text><text x="198" y="101" fill="#101b36">Paper</text>
+      <text x="378" y="101">Cobalt</text><text x="558" y="101">Call</text><text x="738" y="101">Put</text>
+      <g font-family="ui-monospace, monospace" font-size="14" letter-spacing=".5">
+        <text x="18" y="128">#101B36</text><text x="198" y="128" fill="#101b36">#F7F9FD</text>
+        <text x="378" y="128">#294BCC</text><text x="558" y="128">#116466</text><text x="738" y="128">#65439A</text>
+      </g>
+    </g>
+  </g>
+</svg>

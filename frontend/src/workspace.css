@@ -204,7 +204,7 @@
 .sidebar-toggle[aria-expanded=false] .icon { transform: rotate(180deg); }
 .sidebar .sidebar-toggle:focus-visible { outline-offset: 1px; }
 .app-bar .drawer-toggle { display: none; }
-.wallet > button { display: inline-flex; align-items: center; gap: 10px; }
+.wallet-prompt, .wallet > button { display: inline-flex; align-items: center; gap: 10px; }
 .wallet > button .icon { width: 17px; }
 .drawer {
   position: fixed;
@@ -250,6 +250,11 @@ html:has(.workspace dialog[open]) { overflow: hidden; }
 @media (max-height: 700px) {
   .sidebar-head { margin-bottom: 6px; }
   .nav-group { padding-top: 14px; }
+}
+@media (min-width: 961px) and (max-height: 620px) and (pointer: fine) {
+  .sidebar nav a { height: clamp(36px, 6.7vh, 41px); margin-bottom: 1px; }
+  .nav-group { padding-block: 9px 5px; }
+  .compact .nav-group { margin-block: 9px; }
 }
 @media (max-width: 1160px) {
   .workspace { --pad: 24px; --rail: 206px; }
@@ -304,8 +309,6 @@ html:has(.workspace dialog[open]) { overflow: hidden; }
 }
 
 .wallet > button { white-space: nowrap; }
-.offer-size { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
-.workspace .offer-size input { font-size: 16px; }
 .portfolio-start {
   display: grid;
   justify-items: center;
@@ -319,21 +322,8 @@ html:has(.workspace dialog[open]) { overflow: hidden; }
 .portfolio-start h3 { margin: 24px 0 0; }
 .portfolio-start p { margin: 12px 0 28px; max-width: 38ch; color: var(--muted); }
 .portfolio-start a { padding: 16px 10px 0; font-size: 14px; }
-.write-options { max-width: 900px; }
-.write-options fieldset { margin: 32px 0 12px; }
-.write-options legend { width: 100%; border-bottom: 1px solid var(--line); padding-bottom: 12px; }
-.write-options fieldset > select { width: 100%; }
-.write-options .grid { margin-top: 6px; }
-.write-options fieldset p { font-size: 15px; margin-bottom: 0; }
-.offer-summary { margin: 24px 0 0; border-radius: 14px; background: var(--tint); padding: 14px 20px; }
-.offer-summary > div { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding-block: 8px; }
-.offer-summary dt { font-size: 14px; color: var(--muted); }
-.offer-summary dd { margin: 0; flex: none; font-weight: 600; text-align: right; max-width: 50%; }
 @media (max-width: 374px) {
   .wallet-label { display: none; }
   .app-bar { gap: 6px; }
   .app-bar h1 { font-size: 14px; line-height: 1.15; }
 }
-
-.premium-input { display: flex; gap: 0.4rem; }
-.premium-input input { flex: 1; min-width: 0; }

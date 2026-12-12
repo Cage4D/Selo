@@ -57,6 +57,7 @@ export function useMarket({ preview = false, enabled = true } = {}) {
     series: data?.series,
     updatedAt: (partial ? early.dataUpdatedAt : full.dataUpdatedAt) || undefined,
     partial,
+    loading: !data && full.isLoading,
     fetching: full.isFetching,
     error: full.isPaused ? "Waiting for a network connection." : full.error?.message,
     refresh: () => full.refetch({ cancelRefetch: false }),
@@ -67,8 +68,8 @@ export function balanceQuery(address?: string) {
   return queryOptions({
     queryKey: ["balance", NETWORK, address],
     enabled: !!address,
-    // Discard balances as soon as the wallet disconnects or switches accounts.
-    gcTime: 0,
+    // Allow time for the connected wallet to subscribe after the first read.
+    gcTime: POLL_MS,
     queryFn: async () => {
       if (!address) throw new Error("No wallet connected.");
       const utxos = await provider.fetchAddressUTxOs(address);

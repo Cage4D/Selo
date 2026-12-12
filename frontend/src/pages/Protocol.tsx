@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
+import { LoadingStatus, Skeleton } from "../components/Skeleton";
 import { settingsQuery } from "../lib/data";
 import { addrLink, fmt, fmtDate, manifest, short, txLink } from "../lib/selo";
 
 const days = (ms: bigint) => `${(Number(ms) / 86_400_000).toLocaleString(undefined, { maximumFractionDigits: 2 })} days`;
 
 function LiveSettings() {
-  const { data, error, isLoading } = useQuery(settingsQuery);
+  const { data, error, isLoading, isPaused } = useQuery(settingsQuery);
   const ev = manifest.evidence as Record<string, string | undefined>;
   const history: Array<[string, string | undefined]> = [
     ["Settings launched", ev.settingsInit],
@@ -19,8 +20,17 @@ function LiveSettings() {
         Read now from the ContractsLibrary Settings UTxO. Changes must be proposed and wait out a timelock before they apply;
         a pause stops new offers and sales but never blocks exercise, collect, close or reclaim.
       </p>
-      {isLoading && <p role="status">Reading Settings…</p>}
-      {error && <p className="error">Could not read Settings: {error.message}</p>}
+      {isLoading && <>
+        <LoadingStatus>Loading protocol settings</LoadingStatus>
+        <table className="kv" aria-hidden="true">
+          <tbody>
+            {["Status", "Protocol fee", "Fee address", "Option duration allowed", "Refundable vault deposit", "Pending change", "Settings UTxO"].map((label, i) =>
+              <tr key={label}><th>{label}</th><td><Skeleton width={["5em", "19em", "14em", "11em", "6em", "4em", "13em"][i]} /></td></tr>)}
+          </tbody>
+        </table>
+      </>}
+      {isPaused && <p role="status">Waiting for a network connection.</p>}
+      {error && <p className="error" role="alert">Could not read settings. {error.message}</p>}
       {data && (
         <table className="kv">
           <tbody>

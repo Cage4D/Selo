@@ -1,3 +1,4 @@
+import "./workspace.css";
 import { useRef, useState, type ReactNode } from "react";
 import { Link, Route, Routes } from "react-router-dom";
 import { OpenWalletDialog } from "./components/WalletPrompt";
@@ -17,7 +18,6 @@ import { Protocol } from "./pages/Protocol";
 import { Series } from "./pages/Series";
 import { Write } from "./pages/Write";
 import { DevBuildTest } from "./pages/DevBuildTest";
-import "./workspace.css";
 
 function WalletMenu({ children }: { children: ReactNode }) {
   const { address, balance, connect, disconnect, connecting, error, walletId } = useWallet();
