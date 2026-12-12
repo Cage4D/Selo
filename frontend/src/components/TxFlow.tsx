@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { marketKey } from "../lib/data";
+import { isStaleVaultError, marketKey } from "../lib/data";
 import { SeloError, getTxStatus, type BuiltIntentTx, type TxIntent } from "Selo-off-chain";
 import { Icon } from "./Icon";
 import CheckmarkCircle02Icon from "@hugeicons/core-free-icons/CheckmarkCircle02Icon";
@@ -15,7 +15,7 @@ type Phase =
   | { kind: "review"; tx: BuiltIntentTx }
   | { kind: "signing"; tx: BuiltIntentTx }
   | { kind: "submitted"; hash: string }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: string; stale?: boolean };
 
 const ACTION_LABEL: Record<TxIntent["action"], string> = {
   write: "Write options",
@@ -162,6 +162,7 @@ export function TxFlow({
   disabled?: boolean;
 }) {
   const { client } = useWallet();
+  const cache = useQueryClient();
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
 
   if (!client) return <WalletPrompt action={label} />;
@@ -184,7 +185,13 @@ export function TxFlow({
       setPhase({ kind: "submitted", hash });
     } catch (e) {
       console.error(e);
-      setPhase({ kind: "error", message: explainError(e) });
+      if (isStaleVaultError(e)) {
+        // Someone spent the vault while the wallet was open: nothing was sent. Refresh and offer a rebuild.
+        void cache.invalidateQueries({ queryKey: marketKey });
+        setPhase({ kind: "error", stale: true, message: "Someone used this vault while you were signing, so nothing was spent. Rebuild to review the updated offer." });
+      } else {
+        setPhase({ kind: "error", message: explainError(e) });
+      }
     }
   };
 
@@ -213,7 +220,9 @@ export function TxFlow({
       return (
         <div className="review">
           <p className="error">{phase.message}</p>
-          <button className="secondary" onClick={() => setPhase({ kind: "idle" })}>Try again</button>
+          {phase.stale
+            ? <button onClick={start}>Rebuild with the latest vault</button>
+            : <button className="secondary" onClick={() => setPhase({ kind: "idle" })}>Try again</button>}
         </div>
       );
   }

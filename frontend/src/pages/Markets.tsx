@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { Icon } from "../components/Icon";
+import { Endings } from "../components/Endings";
 import ArrowRight02Icon from "@hugeicons/core-free-icons/ArrowRight02Icon";
 import ArrowUpRight01Icon from "@hugeicons/core-free-icons/ArrowUpRight01Icon";
 import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon";
@@ -24,9 +25,16 @@ function Refresh({ market }: { market: ReturnType<typeof useMarket> }) {
   const { updatedAt, refresh, error, fetching, partial } = market;
   return (
     <div className="refresh">
-      {updatedAt && !partial && <span title="Refreshes every 20 seconds">
-        {error ? "Last updated" : "Updated"} {new Date(updatedAt).toLocaleTimeString()}
-      </span>}
+      {partial ? (
+        <span className="market-preview" role="status" title="Showing known vaults only">
+          Partial<span> results</span>
+        </span>
+      ) : updatedAt && (
+        <time dateTime={new Date(updatedAt).toISOString()} title="Refreshes every 20 seconds">
+          <span>{error ? "Last updated" : "Updated"} </span>
+          {new Date(updatedAt).toLocaleTimeString(undefined, { hourCycle: "h23" })}
+        </time>
+      )}
       <button className="icon-button" disabled={fetching} aria-busy={fetching}
         aria-label="Refresh markets" title="Refresh markets" onClick={() => void refresh()}>
         <Icon icon={Refresh01Icon} size={18} />
@@ -39,7 +47,6 @@ function MarketStatus({ market }: { market: ReturnType<typeof useMarket> }) {
   if (market.error) return <p className="error" role="alert">
     {market.partial ? "Showing known vaults only." : market.series ? "Showing the last market snapshot." : "Markets unavailable."} {market.error}
   </p>;
-  if (market.partial) return <p className="market-preview" role="status">Showing known vaults while we check for more offers…</p>;
   if (!market.series) return <div className="loading-series" role="status">Scanning the chain for vaults…</div>;
   if (!market.series.length) return (
     <div className="loading-series">
@@ -54,7 +61,7 @@ function Asset({ label }: { label: string }) {
     <span className="asset">
       {label === "ADA" && (
         <svg viewBox="-16 -16 32 32" width="28" height="28" aria-hidden="true">
-          <circle r="16" fill="#254edb" />
+          <circle r="16" fill="var(--accent)" />
           {Array.from({ length: 6 }, (_, i) => (
             <g key={i} fill="white" transform={`rotate(${i * 60})`}>
               <circle cy="-4.4" r="1.8" />
@@ -71,7 +78,8 @@ function Asset({ label }: { label: string }) {
   );
 }
 
-function SeriesTable({ rows, filtered = false }: { rows: SeriesSummary[]; filtered?: boolean }) {
+function SeriesTable({ rows, filtered = false, partial }: { rows: SeriesSummary[]; filtered?: boolean; partial: boolean }) {
+  if (!rows.length && partial) return <div className="loading-series">No matches in the known vaults yet.</div>;
   if (!rows.length) return <div className="loading-series">
     {filtered ? "No series match these filters." : "No active option series."}
   </div>;
@@ -147,7 +155,7 @@ export function Dashboard() {
         <Link to="/markets">View markets <Icon icon={ArrowRight02Icon} size={18} /></Link>
       </div>
       <MarketStatus market={market} />
-      {rows && !!market.series?.length && <SeriesTable rows={rows.slice(0, 5)} />}
+      {rows && !!market.series?.length && <SeriesTable rows={rows.slice(0, 5)} partial={market.partial} />}
     </section>
   );
 }
@@ -191,7 +199,8 @@ export function Markets({ protect = false }: { protect?: boolean }) {
         </div>
       )}
       <MarketStatus market={market} />
-      {rows && !!market.series?.length && <SeriesTable rows={rows} filtered={protect || kind !== "All" || !!query.trim()} />}
+      {rows && !!market.series?.length && <SeriesTable rows={rows} partial={market.partial} filtered={protect || kind !== "All" || !!query.trim()} />}
+      {!protect && <Endings />}
     </section>
   );
 }

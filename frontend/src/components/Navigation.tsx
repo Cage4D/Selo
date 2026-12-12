@@ -2,7 +2,6 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { useUi } from "../lib/ui";
 import { Icon } from "./Icon";
-import ArrowUpRight01Icon from "@hugeicons/core-free-icons/ArrowUpRight01Icon";
 import BookOpen01Icon from "@hugeicons/core-free-icons/BookOpen01Icon";
 import ChartCandleIcon from "@hugeicons/core-free-icons/ChartCandleIcon";
 import DropletIcon from "@hugeicons/core-free-icons/DropletIcon";
@@ -14,7 +13,6 @@ import PencilEdit01Icon from "@hugeicons/core-free-icons/PencilEdit01Icon";
 import PieChart02Icon from "@hugeicons/core-free-icons/PieChart02Icon";
 import SecurityCheckIcon from "@hugeicons/core-free-icons/SecurityCheckIcon";
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
-import Github01Icon from "@hugeicons/core-free-icons/Github01Icon";
 import { appLinks, Brand } from "./Brand";
 
 const icons = {
@@ -44,11 +42,6 @@ function Sidebar({ close, children }: { close?: () => void; children?: ReactNode
           );
         })}
       </nav>
-      <a className="repository" href="https://github.com/Cage4D/Selo" target="_blank" rel="noreferrer"
-        aria-label="View source on GitHub">
-        <Icon icon={Github01Icon} />
-        <span>GitHub</span><Icon icon={ArrowUpRight01Icon} />
-      </a>
       {children}
     </div>
   );

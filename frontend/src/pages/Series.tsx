@@ -4,7 +4,7 @@ import { premiumDue, strikeDue, type Quote } from "Selo-off-chain";
 import { Icon } from "../components/Icon";
 import ArrowLeft02Icon from "@hugeicons/core-free-icons/ArrowLeft02Icon";
 import { TxFlow } from "../components/TxFlow";
-import { useMarket, type VaultRow } from "../lib/data";
+import { useMarket, type VaultRow, withFreshVault } from "../lib/data";
 import {
   addrLink,
   assetLabel,
@@ -59,7 +59,7 @@ function BuyRow({ row }: { row: VaultRow }) {
             <TxFlow
               label="Buy"
               disabled={n === 0n || n > q.offered}
-              build={() => client!.buildBuy({ vaultUtxo: row.utxo, lots: n })}
+              build={() => withFreshVault(row, (r) => client!.buildBuy({ vaultUtxo: r.utxo, lots: n }))}
 
             />
           </>
@@ -98,7 +98,7 @@ export function ExercisePanel({ seriesHash, held, vaults }: { seriesHash: string
           <TxFlow
             label="Exercise"
             disabled={n === 0n || n > held || !target}
-            build={() => client!.buildExercise({ vaultUtxo: target!.utxo, lots: n })}
+            build={() => withFreshVault(target!, (r) => client!.buildExercise({ vaultUtxo: r.utxo, lots: n }))}
 
           />
           {!target && n > 0n && <p className="muted">No single vault backs {n.toString()} open lots; try fewer.</p>}
@@ -151,7 +151,7 @@ export function Series() {
           <tr><th>Vault</th><th>Lots offered</th><th>Premium / lot</th><th>Offer open until</th><th>Buy</th></tr>
         </thead>
         <tbody>
-          {rows.map((r) => <BuyRow key={`${r.quote.vault.txHash}#${r.quote.vault.outputIndex}`} row={r} />)}
+          {rows.map((r) => <BuyRow key={r.quote.datum.vaultId} row={r} />)}
         </tbody>
       </table>
     </section>

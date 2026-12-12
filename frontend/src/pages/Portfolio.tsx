@@ -3,8 +3,8 @@ import { Link } from "react-router-dom";
 import { deserializeAddress } from "@meshsdk/core";
 import { WalletPrompt } from "../components/WalletPrompt";
 import { TxFlow } from "../components/TxFlow";
-import { useMarket, type VaultRow } from "../lib/data";
-import { VAULT_POLICY, assetLabel, fmt, fmtDate, seriesTitle, short } from "../lib/selo";
+import { useMarket, withFreshVault, type VaultRow } from "../lib/data";
+import { VAULT_POLICY, assetLabel, fmt, fmtAmount, fmtDate, manifest, parseAmount, premiumPerLot, seriesTitle, short, unitOf } from "../lib/selo";
 import { useWallet } from "../lib/wallet";
 import { ExercisePanel } from "./Series";
 
@@ -12,6 +12,37 @@ function freeLots(row: VaultRow): bigint {
   const q = row.quote;
   const capacity = q.series.lot > 0n ? q.collateralBalance / q.series.lot : 0n;
   return capacity > q.open ? capacity - q.open : 0n;
+}
+
+const MAX_OFFER_MS = Number(manifest.vault.params.maxOfferWindowMs);
+
+/** Change the premium and/or reopen the quote for the longest window Settings allow (capped at expiry). */
+function RenewOffer({ row, free }: { row: VaultRow; free: bigint }) {
+  const { client } = useWallet();
+  const q = row.quote;
+  const unit = unitOf(q.premiumAsset);
+  const [price, setPrice] = useState(fmtAmount(premiumPerLot(q), unit).replace(/,/g, ""));
+  const lots = q.offered > 0n ? q.offered : free;
+  let premiumNum = 0n;
+  try { premiumNum = parseAmount(price, unit); } catch { /* shown as disabled */ }
+  if (lots === 0n) return null;
+  return (
+    <div>
+      <input aria-label={`Premium per lot in ${assetLabel(unit)}`} inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} style={{ width: "6em" }} />{" "}
+      {assetLabel(unit)} / lot{" "}
+      <TxFlow
+        label={q.offerUntilMs > BigInt(Date.now()) ? "Update offer" : "Renew offer"}
+        disabled={premiumNum === 0n}
+        build={() => withFreshVault(row, (r) => client!.buildAmend({
+          vaultUtxo: r.utxo,
+          offered: lots,
+          premiumNum,
+          premiumDen: 1n,
+          offerUntilMs: BigInt(Math.min(Date.now() + MAX_OFFER_MS - 120_000, Number(q.series.expiryMs) - 120_000)),
+        }))}
+      />
+    </div>
+  );
 }
 
 function WriterVault({ row }: { row: VaultRow }) {
@@ -31,21 +62,22 @@ function WriterVault({ row }: { row: VaultRow }) {
       <td>{q.open.toString()} issued · {q.offered.toString()} offered · {free.toString()} free</td>
       <td>
         {q.strikeBalance > 0n ? <div>{fmt(q.strikeBalance, q.series.strike)} strike received</div> : null}
-        <div className="muted">offer until {fmtDate(q.offerUntilMs)}</div>
+        <div className="muted">{q.offerUntilMs > BigInt(Date.now()) ? `offer open until ${fmtDate(q.offerUntilMs)}` : "offer closed: renew to sell more"}</div>
       </td>
       <td className="actions">
         {expired ? (
-          <TxFlow label="Reclaim everything" build={() => client!.buildReclaim({ vaultUtxo: row.utxo })} />
+          <TxFlow label="Reclaim everything" build={() => withFreshVault(row, (r) => client!.buildReclaim({ vaultUtxo: r.utxo }))} />
         ) : (
           <>
-            <TxFlow label="Collect proceeds" build={() => client!.buildCollect({ vaultUtxo: row.utxo })} />
+            <TxFlow label="Collect proceeds" build={() => withFreshVault(row, (r) => client!.buildCollect({ vaultUtxo: r.utxo }))} />
+            <RenewOffer row={row} free={free} />
             {free > 0n && (
               <div>
                 <input aria-label="Free lots to withdraw" type="number" min={1} max={Number(free)} value={closeLots} onChange={(e) => setCloseLots(e.target.value)} style={{ width: "5em" }} />{" "}
                 <TxFlow
                   label="Withdraw free lots"
                   disabled={n === 0n || n > free}
-                  build={() => client!.buildClose({ vaultUtxo: row.utxo, lots: n })}
+                  build={() => withFreshVault(row, (r) => client!.buildClose({ vaultUtxo: r.utxo, lots: n }))}
 
                 />
               </div>
@@ -117,7 +149,7 @@ export function Portfolio() {
       ) : (
         <table className="stack">
           <thead><tr><th>Series</th><th>Collateral locked</th><th>Lots</th><th>Proceeds</th><th></th></tr></thead>
-          <tbody>{mine.map((r) => <WriterVault key={`${r.quote.vault.txHash}#${r.quote.vault.outputIndex}`} row={r} />)}</tbody>
+          <tbody>{mine.map((r) => <WriterVault key={r.quote.datum.vaultId} row={r} />)}</tbody>
         </table>
       )}
     </section>

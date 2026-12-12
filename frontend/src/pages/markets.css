@@ -73,23 +73,7 @@
 .asset { gap: 10px; font-weight: 545; }
 .kind { color: var(--call); background: var(--call-soft); padding: 4px 10px; border-radius: 20px; font-size: 13px; font-weight: 545; }
 .kind.Put { color: var(--put); background: var(--put-soft); }
-.workspace .market-preview {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  font-size: 13px;
-  margin: 0 0 14px;
-  color: var(--accent-hover);
-}
-.market-preview::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-  flex: none;
-}
+.market-preview { color: var(--accent-hover); font-weight: 535; }
 .loading-series[role=status]::before {
   content: "";
   display: inline-block;
@@ -175,7 +159,8 @@
   .shortcuts img { width: 116px; right: calc(50% - 58px); }
   .title-row { gap: 4px; margin-bottom: 14px; }
   .refresh { font-size: 12px; }
-  .refresh span { display: none; }
+  .refresh :is(time, .market-preview) span { display: none; }
+  .overview .title-row h2 { font-size: min(7.2vw, 29px); }
   .market-tools { gap: 12px; margin: 22px 0; }
   .series-search { width: 100%; order: -1; }
   .market-tools [role=group] { width: 100%; }
@@ -185,3 +170,9 @@
 @media (prefers-reduced-motion: reduce) {
   .shortcuts a:hover img { transform: translateY(-50%) rotate(-8deg); }
 }
+
+.endings { margin-top: 2rem; }
+.endings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }
+.endings-grid article { border: 1px solid rgba(0, 0, 0, 0.08); border-radius: 12px; padding: 1rem 1.1rem; }
+.endings-grid ol { margin: 0.5rem 0 0; padding-left: 1.2rem; }
+.endings-grid li { margin: 0.3rem 0; }

@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
-import { reduceFraction, type SeriesTerms } from "Selo-off-chain";
+import { useQuery } from "@tanstack/react-query";
+import { protocolFee, reduceFraction, type Asset, type SeriesTerms } from "Selo-off-chain";
 import { TxFlow } from "../components/TxFlow";
-import { useMarket } from "../lib/data";
+import { settingsQuery, useMarket } from "../lib/data";
 import { ADA, TUSDM, fmt, fmtDate, lotSentence, manifest, parseAmount, seriesTitle, unitOf } from "../lib/selo";
 import { useWallet } from "../lib/wallet";
 
@@ -43,6 +44,9 @@ export function Write() {
   const [lots, setLots] = useState("5");
   const [premium, setPremium] = useState("0.02");
   const [hours, setHours] = useState(String(MAX_OFFER_HOURS));
+  const [premiumIn, setPremiumIn] = useState<"ADA" | "tUSDM">("ADA");
+  const premiumAsset: Asset = premiumIn === "ADA" ? ADA : TUSDM;
+  const settings = useQuery(settingsQuery).data?.current;
 
   const existing = useMemo(() => (series ?? []).filter((s) => BigInt(Date.now()) < s.terms.expiryMs), [series]);
 
@@ -61,19 +65,23 @@ export function Write() {
   let premiumBase = 0n;
   let premiumError: string | undefined;
   try {
-    premiumBase = parseAmount(premium, unitOf(TUSDM));
+    premiumBase = parseAmount(premium, unitOf(premiumAsset));
   } catch (e) {
     premiumError = e instanceof Error ? e.message : String(e);
   }
   const offerMs = Math.min(Number(hours) || 0, MAX_OFFER_HOURS) * 3_600_000;
   const lockAmount = terms && n > 0n ? n * terms.lot : 0n;
   const have = terms ? balance.get(unitOf(terms.collateral)) ?? 0n : 0n;
+  // Selo's fee is charged once, at vault creation, in the collateral asset (PRD: 5 bps of the notional locked).
+  const fee = terms && n > 0n && settings ? protocolFee(n, terms.lot, settings.feeBps) : undefined;
+  const feePct = settings ? Number(settings.feeBps > 100n ? 100n : settings.feeBps) / 100 : undefined;
 
   return (
     <section className="write-options">
       <h2>Write options</h2>
       <p className="muted">
-        Lock ADA for a <b>covered call</b> or tUSDM for a <b>cash-secured put</b>. Set the premium per lot. Your vault issues tokens only when someone buys.
+        Lock ADA for a <b>covered call</b> or tUSDM for a <b>cash-secured put</b>. Set the premium per lot. Writing mints only
+        your vault's beacon: option tokens are minted when someone buys, so every option is backed the moment it exists.
       </p>
 
       <fieldset>
@@ -103,7 +111,8 @@ export function Write() {
         <legend>Offer</legend>
         <div className="grid">
           <label>Lots to offer <input type="number" min={1} value={lots} onChange={(e) => setLots(e.target.value)} /></label>
-          <label>Premium per lot (tUSDM) <input inputMode="decimal" value={premium} onChange={(e) => setPremium(e.target.value)} /></label>
+          <label>Premium per lot <span className="premium-input"><input inputMode="decimal" value={premium} onChange={(e) => setPremium(e.target.value)} />
+            <select aria-label="Premium currency" value={premiumIn} onChange={(e) => setPremiumIn(e.target.value as "ADA" | "tUSDM")}><option>ADA</option><option>tUSDM</option></select></span></label>
           <label>Hours on sale (max {MAX_OFFER_HOURS}) <input type="number" min={1} max={MAX_OFFER_HOURS} value={hours} onChange={(e) => setHours(e.target.value)} /></label>
         </div>
         {premiumError && <p className="error">{premiumError}</p>}
@@ -111,7 +120,12 @@ export function Write() {
           <dl className="offer-summary">
             <div><dt>Collateral required</dt><dd>{fmt(lockAmount, terms.collateral)}</dd></div>
             {client && <div><dt>Wallet balance</dt><dd>{fmt(have, terms.collateral)}</dd></div>}
-            <div><dt>Premium if all lots sell, before fees</dt><dd>{premiumError ? "—" : fmt(n * premiumBase, TUSDM)}</dd></div>
+            <div><dt>Protocol fee, paid once now</dt><dd>{fee !== undefined ? <>{fmt(fee, terms.collateral)} ({feePct}% of collateral)</> : "Reading Settings…"}</dd></div>
+            {settings && settings.minDepositLovelace > 0n && <div><dt>Refundable deposit</dt><dd>{fmt(settings.minDepositLovelace, "lovelace")}, returned when the vault closes</dd></div>}
+            <div><dt>Premium if all lots sell</dt><dd>{premiumError ? "—" : fmt(n * premiumBase, premiumAsset)}</dd></div>
+            <div><dt>If exercised</dt><dd>You deliver the collateral and receive the strike: {lotSentence(terms).replace("1 option = the right to", "per lot, the buyer may")}</dd></div>
+            <div><dt>If not exercised</dt><dd>After expiry you reclaim all unexercised collateral and keep the premium.</dd></div>
+            {settings?.paused && <div><dt>Status</dt><dd className="error">Protocol is paused: new offers are refused until it resumes.</dd></div>}
           </dl>
         )}
       </fieldset>
@@ -123,7 +137,7 @@ export function Write() {
           client!.buildWrite({
             terms: terms!,
             lots: n,
-            premiumAsset: TUSDM,
+            premiumAsset,
             premiumNum: premiumBase,
             premiumDen: 1n,
             offerUntilMs: BigInt(Math.min(Date.now() + offerMs - 60_000, Number(terms!.expiryMs) - 60_000)),

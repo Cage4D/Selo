@@ -1,7 +1,7 @@
 import { QueryClient, queryOptions, useQuery } from "@tanstack/react-query";
-import { discoverAllVaults, discoverVaultsAtAddresses, summarizeSeries, type Quote } from "Selo-off-chain";
+import { decodeSettings, discoverAllVaults, discoverVaultsAtAddresses, findSettingsUtxo, summarizeSeries, type Quote } from "Selo-off-chain";
 import type { UTxO } from "@meshsdk/core";
-import { NETWORK, POLL_MS, STANDING_ADDRESSES, VAULT_POLICY, provider } from "./selo";
+import { NETWORK, POLL_MS, STANDING_ADDRESSES, VAULT_POLICY, manifest, provider } from "./selo";
 
 export type VaultRow = { utxo: UTxO; quote: Quote };
 
@@ -81,4 +81,60 @@ export function balanceQuery(address?: string) {
       return balance;
     },
   });
+}
+
+/** Live protocol Settings (fee, pause, bounds, any pending change) read from the ContractsLibrary Settings UTxO. */
+export const settingsQuery = queryOptions({
+  queryKey: ["settings", NETWORK, manifest.settings.policyId],
+  queryFn: async () => {
+    const utxo = await findSettingsUtxo(provider, {
+      policyId: manifest.settings.policyId,
+      tokenName: manifest.settings.tokenName,
+      address: manifest.settings.address,
+    });
+    if (!utxo?.output.plutusData) throw new Error("Settings UTxO not found.");
+    return { ...decodeSettings(utxo.output.plutusData, 0).state, utxo: utxo.input };
+  },
+  staleTime: 60_000,
+});
+
+/** True when an error means a vault UTxO was spent (bought from, exercised, amended) after we read it. */
+export function isStaleVaultError(e: unknown): boolean {
+  const code = (e as { code?: string })?.code;
+  const msg = e instanceof Error ? e.message : String(e);
+  return code === "STALE_INPUT" || /BadInputsUTxO|already (been )?spent|UTxO.*(not found|unknown)|unknown (transaction )?input|input.*(missing|spent)/i.test(msg);
+}
+
+async function stillUnspent(row: VaultRow): Promise<boolean> {
+  const { txHash, outputIndex } = row.utxo.input;
+  const utxos = await provider.fetchAddressUTxOs(row.quote.address);
+  return utxos.some((u) => u.input.txHash === txHash && u.input.outputIndex === outputIndex);
+}
+
+/** Re-scan the market and return the latest UTxO of the vault with this stable id (undefined if it closed). */
+export async function freshVault(vaultId: string): Promise<VaultRow | undefined> {
+  await queryClient.refetchQueries({ queryKey: marketQuery.queryKey });
+  return queryClient.getQueryData(marketQuery.queryKey)?.vaults.find((v) => v.quote.datum.vaultId === vaultId);
+}
+
+/**
+ * Build against `row`; if the vault was spent since the page read it (another buyer, an exercise, a renewal),
+ * re-read it by its stable vault id and build once more against the fresh output.
+ */
+export async function withFreshVault<T>(row: VaultRow, build: (row: VaultRow) => Promise<T>): Promise<T> {
+  // The SDK evaluates scripts locally, so a spent input only fails at submission, after the user signed.
+  // Check the vault output is still unspent first (one request); if the check itself fails, carry on.
+  if (!(await stillUnspent(row).catch(() => true))) {
+    const fresh = await freshVault(row.quote.datum.vaultId);
+    if (!fresh) throw new Error("This vault was closed or sold out a moment ago. Pick another offer.");
+    row = fresh;
+  }
+  try {
+    return await build(row);
+  } catch (e) {
+    if (!isStaleVaultError(e)) throw e;
+    const fresh = await freshVault(row.quote.datum.vaultId);
+    if (!fresh) throw new Error("This vault was closed or sold out a moment ago. Pick another offer.");
+    return build(fresh);
+  }
 }

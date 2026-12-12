@@ -1,4 +1,51 @@
-import { addrLink, manifest, short, txLink } from "../lib/selo";
+import { useQuery } from "@tanstack/react-query";
+import { settingsQuery } from "../lib/data";
+import { addrLink, fmt, fmtDate, manifest, short, txLink } from "../lib/selo";
+
+const days = (ms: bigint) => `${(Number(ms) / 86_400_000).toLocaleString(undefined, { maximumFractionDigits: 2 })} days`;
+
+function LiveSettings() {
+  const { data, error, isLoading } = useQuery(settingsQuery);
+  const ev = manifest.evidence as Record<string, string | undefined>;
+  const history: Array<[string, string | undefined]> = [
+    ["Settings launched", ev.settingsInit],
+    ["Change proposed (timelocked)", ev.settingsPropose],
+    ["Change applied after the delay", ev.settingsApply],
+  ];
+  return (
+    <>
+      <h3>Live settings</h3>
+      <p className="muted">
+        Read now from the ContractsLibrary Settings UTxO. Changes must be proposed and wait out a timelock before they apply;
+        a pause stops new offers and sales but never blocks exercise, collect, close or reclaim.
+      </p>
+      {isLoading && <p role="status">Reading Settings…</p>}
+      {error && <p className="error">Could not read Settings: {error.message}</p>}
+      {data && (
+        <table className="kv">
+          <tbody>
+            <tr><th>Status</th><td>{data.current.paused ? <span className="error">Paused: new writes and buys refused</span> : "Active"}</td></tr>
+            <tr><th>Protocol fee</th><td>{data.current.feeBps.toString()} bps ({Number(data.current.feeBps) / 100}% of collateral, once at vault creation)</td></tr>
+            <tr><th>Fee address</th><td><a href={addrLink(data.current.feeAddress)} target="_blank" rel="noreferrer"><code>{short(data.current.feeAddress, 14)}</code></a></td></tr>
+            <tr><th>Option duration allowed</th><td>{days(data.current.minDurationMs)} to {days(data.current.maxDurationMs)}</td></tr>
+            <tr><th>Refundable vault deposit</th><td>{fmt(data.current.minDepositLovelace, "lovelace")}</td></tr>
+            <tr><th>Pending change</th><td>{data.pending ? <>fee {data.pending.params.feeBps.toString()} bps, paused {String(data.pending.params.paused)}, applies after {fmtDate(data.pending.applyAfter)}</> : "None"}</td></tr>
+            <tr><th>Settings UTxO</th><td><a href={txLink(data.utxo.txHash)} target="_blank" rel="noreferrer"><code>{short(data.utxo.txHash, 10)}#{data.utxo.outputIndex}</code></a></td></tr>
+          </tbody>
+        </table>
+      )}
+      <h3>Settings history</h3>
+      <table>
+        <thead><tr><th>Event</th><th>Transaction</th></tr></thead>
+        <tbody>
+          {history.filter(([, h]) => h).map(([label, h]) => (
+            <tr key={label}><td>{label}</td><td><a href={txLink(h!)} target="_blank" rel="noreferrer"><code>{short(h!, 10)}</code></a></td></tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}
 
 const LABELS: Record<string, string> = {};
 
@@ -32,6 +79,8 @@ export function Protocol() {
           ))}
         </tbody>
       </table>
+
+      <LiveSettings />
 
       <h3>Standing series</h3>
       <table>
