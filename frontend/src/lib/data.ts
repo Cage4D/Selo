@@ -1,7 +1,7 @@
 import { QueryClient, queryOptions, useQuery } from "@tanstack/react-query";
 import { decodeSettings, discoverAllVaults, discoverVaultsAtAddresses, findSettingsUtxo, summarizeSeries, type Quote } from "Selo-off-chain";
 import type { UTxO } from "@meshsdk/core";
-import { NETWORK, POLL_MS, STANDING_ADDRESSES, VAULT_POLICY, manifest, provider } from "./selo";
+import { NETWORK, POLL_MS, STANDING_ADDRESSES, TPROJ, TUSDM, VAULT_POLICY, manifest, provider, unitOf } from "./selo";
 
 export type VaultRow = { utxo: UTxO; quote: Quote };
 
@@ -14,7 +14,21 @@ export const queryClient = new QueryClient({
 
 export const marketKey = ["market", NETWORK, VAULT_POLICY] as const;
 
-function snapshot(vaults: VaultRow[]) {
+/**
+ * The vault contract accepts any asset as collateral, strike or premium, so anyone can write an authentic vault whose
+ * strike is a look-alike "tUSDM" under their own policy, which nobody could ever pay. List only vaults built from the
+ * assets this deployment knows.
+ */
+const KNOWN_UNITS = new Set(["lovelace", unitOf(TUSDM), unitOf(TPROJ)]);
+
+export function knownAssetsOnly(vaults: VaultRow[]): VaultRow[] {
+  return vaults.filter(({ quote }) =>
+    [quote.series.collateral, quote.series.strike, quote.premiumAsset].every((a) => KNOWN_UNITS.has(unitOf(a))),
+  );
+}
+
+function snapshot(all: VaultRow[]) {
+  const vaults = knownAssetsOnly(all);
   return { vaults, series: summarizeSeries(vaults, VAULT_POLICY, BigInt(Date.now())) };
 }
 
@@ -118,24 +132,35 @@ export async function freshVault(vaultId: string): Promise<VaultRow | undefined>
   return queryClient.getQueryData(marketQuery.queryKey)?.vaults.find((v) => v.quote.datum.vaultId === vaultId);
 }
 
+/** True when two quotes ask the same premium per lot in the same asset. */
+export function samePremium(a: Quote, b: Quote): boolean {
+  return unitOf(a.premiumAsset) === unitOf(b.premiumAsset) && a.premiumNum * b.premiumDen === b.premiumNum * a.premiumDen;
+}
+
 /**
  * Build against `row`; if the vault was spent since the page read it (another buyer, an exercise, a renewal),
- * re-read it by its stable vault id and build once more against the fresh output.
+ * re-read it by its stable vault id and build once more against the fresh output. With `samePrice`, refuse to
+ * switch to a fresh output whose writer changed the premium: the buyer chose the price they saw.
  */
-export async function withFreshVault<T>(row: VaultRow, build: (row: VaultRow) => Promise<T>): Promise<T> {
-  // The SDK evaluates scripts locally, so a spent input only fails at submission, after the user signed.
-  // Check the vault output is still unspent first (one request); if the check itself fails, carry on.
-  if (!(await stillUnspent(row).catch(() => true))) {
+export async function withFreshVault<T>(
+  row: VaultRow,
+  build: (row: VaultRow) => Promise<T>,
+  { samePrice = false }: { samePrice?: boolean } = {},
+): Promise<T> {
+  const refreshed = async () => {
     const fresh = await freshVault(row.quote.datum.vaultId);
     if (!fresh) throw new Error("This vault was closed or sold out a moment ago. Pick another offer.");
-    row = fresh;
-  }
+    if (samePrice && !samePremium(row.quote, fresh.quote))
+      throw new Error("The writer changed this offer's price a moment ago. Check the new price, then buy again.");
+    return fresh;
+  };
+  // The SDK evaluates scripts locally, so a spent input only fails at submission, after the user signed.
+  // Check the vault output is still unspent first (one request); if the check itself fails, carry on.
+  if (!(await stillUnspent(row).catch(() => true))) row = await refreshed();
   try {
     return await build(row);
   } catch (e) {
     if (!isStaleVaultError(e)) throw e;
-    const fresh = await freshVault(row.quote.datum.vaultId);
-    if (!fresh) throw new Error("This vault was closed or sold out a moment ago. Pick another offer.");
-    return build(fresh);
+    return build(await refreshed());
   }
 }

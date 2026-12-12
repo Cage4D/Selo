@@ -5,7 +5,7 @@ import { WalletPrompt } from "../components/WalletPrompt";
 import { LoadingStatus, Skeleton } from "../components/Skeleton";
 import { TxFlow } from "../components/TxFlow";
 import { useMarket, withFreshVault, type VaultRow } from "../lib/data";
-import { VAULT_POLICY, assetLabel, fmt, fmtAmount, fmtDate, manifest, parseAmount, premiumPerLot, seriesTitle, short, unitOf } from "../lib/selo";
+import { TX_WINDOW_MS, offerDeadline, VAULT_POLICY, assetLabel, fmt, fmtAmount, fmtDate, manifest, parseAmount, premiumPerLot, seriesTitle, short, unitOf } from "../lib/selo";
 import { useWallet } from "../lib/wallet";
 import { ExercisePanel } from "./Series";
 
@@ -39,7 +39,8 @@ function RenewOffer({ row, free }: { row: VaultRow; free: bigint }) {
           offered: lots,
           premiumNum,
           premiumDen: 1n,
-          offerUntilMs: BigInt(Math.min(Date.now() + MAX_OFFER_MS - 120_000, Number(q.series.expiryMs) - 120_000)),
+          offerUntilMs: offerDeadline(MAX_OFFER_MS, q.series.expiryMs),
+          txWindowMs: TX_WINDOW_MS,
         }))}
       />
     </div>

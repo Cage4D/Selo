@@ -11,14 +11,16 @@ import { MeshWallet } from "@meshsdk/core";
  */
 const BASE = process.env.SELO_BASE ?? "http://localhost:5173";
 
-it.runIf(process.env.SELO_LIVE)("a CIP-30 wallet's hex CBOR builds a Buy the Preprod node accepts but for the payer's signature", async () => {
+const live = it.runIf(process.env.SELO_LIVE);
+
+/** A CIP-30 API for a funded Preprod address, used watch-only: its signTx returns a stranger key's witness set. */
+async function watchOnlyWallet() {
   vi.stubGlobal("window", { location: { origin: BASE } });
-  const { makeClient, manifest, provider, STANDING_ADDRESSES, VAULT_POLICY } = await import("../../src/lib/selo");
-  const { discoverVaultsAtAddresses } = await import("Selo-off-chain");
+  const selo = await import("../../src/lib/selo");
   const cst = await import("../../../off-chain/node_modules/@meshsdk/core-cst/dist/index.js");
 
-  const funded = manifest.feeAddress; // has ADA on Preprod; used watch-only, its key is not here
-  const utxos = await provider.fetchAddressUTxOs(funded);
+  const funded = selo.manifest.feeAddress; // has ADA on Preprod; its key is not here
+  const utxos = await selo.provider.fetchAddressUTxOs(funded);
   const hexAddress = cst.Address.fromBech32(funded).toBytes();
   const pureAda = utxos.filter((u) => u.output.amount.length === 1 && BigInt(u.output.amount[0].quantity) >= 5_000_000n);
   const stranger = new MeshWallet({ networkId: 0, key: { type: "mnemonic", words: MeshWallet.brew() as string[] } });
@@ -37,29 +39,65 @@ it.runIf(process.env.SELO_LIVE)("a CIP-30 wallet's hex CBOR builds a Buy the Pre
     },
     submitTx: async () => { throw new Error("submission goes through the provider proxy, not the wallet"); },
   };
+  const client = await selo.makeClient(api as never);
+  return { selo, funded, utxos, api, client, signCalls };
+}
 
-  const client = await makeClient(api as never);
+/** Submit unsigned through the provider proxy; returns the distinct ledger rule failures the node reports. */
+async function submitUnsigned(partialTx: string): Promise<string[]> {
+  const res = await fetch(`${BASE}/api/provider/tx/submit`, {
+    method: "POST",
+    headers: { "content-type": "application/cbor" },
+    body: Buffer.from(partialTx, "hex"),
+  });
+  const text = await res.text();
+  expect(res.status).toBe(400);
+  return [...new Set(text.match(/[A-Z][A-Za-z]+UTXOW?\b/g) ?? [])];
+}
+
+async function liveOffer(selo: typeof import("../../src/lib/selo")) {
+  const { discoverVaultsAtAddresses } = await import("Selo-off-chain");
+  const vaults = await discoverVaultsAtAddresses(selo.provider, selo.STANDING_ADDRESSES, selo.VAULT_POLICY);
+  const row = vaults.find((v) => v.quote.offered > 0n && BigInt(Date.now()) < v.quote.offerUntilMs && v.quote.premiumAsset.policyId === "");
+  expect(row, "a live ADA-premium offer").toBeTruthy();
+  return row!;
+}
+
+live("a CIP-30 wallet's hex CBOR builds a Buy the Preprod node accepts but for the payer's signature", async () => {
+  const { selo, funded, utxos, api, client, signCalls } = await watchOnlyWallet();
   const payer = await client.builder.readPayer(api as never);
   expect(payer.changeAddress).toBe(funded);
   expect(payer.utxos).toHaveLength(utxos.length);
 
-  const vaults = await discoverVaultsAtAddresses(provider, STANDING_ADDRESSES, VAULT_POLICY);
-  const row = vaults.find((v) => v.quote.offered > 0n && BigInt(Date.now()) < v.quote.offerUntilMs && v.quote.premiumAsset.policyId === "");
-  expect(row, "a live ADA-premium offer").toBeTruthy();
-  const { built } = await client.buildBuy({ vaultUtxo: row!.utxo, lots: 1n });
+  const row = await liveOffer(selo);
+  const { built, intent } = await client.buildBuy({ vaultUtxo: row.utxo, lots: 1n, txWindowMs: selo.TX_WINDOW_MS });
+  // Long enough to read the review and sign (the SDK's own default is 60 s from a block that may be old).
+  expect(Number(intent.validityEndMs) - Date.now()).toBeGreaterThan(5 * 60_000);
 
   await built.sign();
   expect(signCalls).toEqual([true]);
   expect(built.missing.length).toBeGreaterThan(0); // the stranger's witness was dropped
   expect(built.signedTx).toBeUndefined();
+  expect(await submitUnsigned(built.partialTx)).toEqual(["MissingVKeyWitnessesUTXOW"]);
+}, 120_000);
 
-  const res = await fetch(`${BASE}/api/provider/tx/submit`, {
-    method: "POST",
-    headers: { "content-type": "application/cbor" },
-    body: Buffer.from(built.partialTx, "hex"),
+live("Write with the page's offer deadline builds a transaction the node accepts but for the signature", async () => {
+  const { selo, client } = await watchOnlyWallet();
+  const terms = (await liveOffer(selo)).quote.series;
+  const write = (offerUntilMs: bigint) => client.buildWrite({
+    terms,
+    lots: 1n,
+    premiumAsset: selo.ADA,
+    premiumNum: 20_000n,
+    premiumDen: 1n,
+    offerUntilMs,
+    txWindowMs: selo.TX_WINDOW_MS,
   });
-  const text = await res.text();
-  expect(res.status).toBe(400);
-  const failures = [...new Set(text.match(/[A-Z][A-Za-z]+UTXOW?\b/g) ?? [])];
-  expect(failures).toEqual(["MissingVKeyWitnessesUTXOW"]);
+
+  // The deadline the page used to send: wall clock with milliseconds. The SDK refuses it.
+  const ms = Date.now() % 1000 === 0 ? 1 : 0;
+  await expect(write(BigInt(Date.now() + 86_400_000 - 60_000 + ms))).rejects.toMatchObject({ code: "INVALID_PARAMS" });
+
+  const { built } = await write(selo.offerDeadline(86_400_000, terms.expiryMs));
+  expect(await submitUnsigned(built.partialTx)).toEqual(["MissingVKeyWitnessesUTXOW"]);
 }, 120_000);

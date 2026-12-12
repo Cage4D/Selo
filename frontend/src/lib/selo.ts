@@ -15,6 +15,22 @@ export const NETWORK = "preprod" as const;
 export const EXPLORER = "https://preprod.cardanoscan.io";
 export const POLL_MS = 20_000;
 
+/**
+ * Validity window for every transaction the app builds. The SDK measures it from the latest block, which can already be
+ * 20 to 60 seconds old, so its 60-second default leaves too little time to read the review and sign in the wallet.
+ * The SDK still caps the window at the offer deadline and the series expiry.
+ */
+export const TX_WINDOW_MS = 10 * 60_000;
+
+/**
+ * An offer deadline the SDK and validator accept: on a whole second, and inside the 24-hour cap even when the
+ * latest block lags this clock (the cap is measured from the block, so leave a margin the size of the window).
+ */
+export function offerDeadline(windowMs: number, expiryMs: bigint, now = Date.now()): bigint {
+  const until = Math.min(now + windowMs - TX_WINDOW_MS, Number(expiryMs) - 120_000);
+  return BigInt(Math.floor(until / 1000) * 1000);
+}
+
 /** Blockfrost-compatible provider behind our own /api/provider proxy: the key never reaches the browser. */
 export const provider = new BlockfrostProvider(`${window.location.origin}/api/provider`);
 

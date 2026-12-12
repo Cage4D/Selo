@@ -14,7 +14,7 @@ type Phase =
   | { kind: "building" }
   | { kind: "review"; tx: BuiltIntentTx }
   | { kind: "signing"; tx: BuiltIntentTx }
-  | { kind: "submitted"; hash: string }
+  | { kind: "submitted"; hash: string; until?: bigint }
   | { kind: "error"; message: string; stale?: boolean };
 
 const ACTION_LABEL: Record<TxIntent["action"], string> = {
@@ -119,22 +119,45 @@ export function IntentView({ intent, fee }: { intent: TxIntent; fee?: bigint }) 
   );
 }
 
-function Submission({ hash, done }: { hash: string; done(): void }) {
+/** A transaction still unseen this long after its validity window closed can no longer reach a block. */
+const EXPIRY_GRACE_MS = 90_000;
+
+function Submission({ hash, until, done }: { hash: string; until?: bigint; done(): void }) {
   const cache = useQueryClient();
   const { refresh } = useWallet();
+  const [now, setNow] = useState(() => Date.now());
+  const lapsed = until !== undefined && now > Number(until) + EXPIRY_GRACE_MS;
   const { data: status } = useQuery({
     queryKey: ["transaction", NETWORK, hash],
     queryFn: () => getTxStatus(provider, hash),
-    refetchInterval: (query) => query.state.data === "confirmed" ? false : 5_000,
+    refetchInterval: (query) => query.state.data === "confirmed" || lapsed ? false : 5_000,
     staleTime: Infinity,
     retry: false,
   });
   const confirmed = status === "confirmed";
+  const expired = lapsed && !confirmed;
+  useEffect(() => {
+    if (confirmed || expired || until === undefined) return;
+    const id = setInterval(() => setNow(Date.now()), 5_000);
+    return () => clearInterval(id);
+  }, [confirmed, expired, until]);
   useEffect(() => {
     if (!confirmed) return;
     void refresh();
     void cache.invalidateQueries({ queryKey: marketKey });
   }, [confirmed, refresh, cache]);
+
+  if (expired) {
+    return (
+      <div className="review">
+        <p className="error">
+          This transaction did not reach a block before its validity window closed, so nothing was spent.{" "}
+          <a href={txLink(hash)} target="_blank" rel="noreferrer">Check {short(hash)} on Cardanoscan</a>, then build it again.
+        </p>
+        <button className="secondary" onClick={done}>Start again</button>
+      </div>
+    );
+  }
 
   return (
     <div className="review">
@@ -182,13 +205,18 @@ export function TxFlow({
     try {
       await tx.built.sign();
       const hash = await client.submitSigned(tx.built);
-      setPhase({ kind: "submitted", hash });
+      setPhase({ kind: "submitted", hash, until: tx.intent.validityEndMs ?? undefined });
     } catch (e) {
       console.error(e);
       if (isStaleVaultError(e)) {
         // Someone spent the vault while the wallet was open: nothing was sent. Refresh and offer a rebuild.
         void cache.invalidateQueries({ queryKey: marketKey });
-        setPhase({ kind: "error", stale: true, message: "Someone used this vault while you were signing, so nothing was spent. Rebuild to review the updated offer." });
+        setPhase({
+          kind: "error",
+          stale: true,
+          message:
+            "An input of this transaction was already spent, so nothing was sent. Someone may have used this vault while you were signing, or your wallet has not yet seen your last transaction: wait a few seconds, then rebuild.",
+        });
       } else {
         setPhase({ kind: "error", message: explainError(e) });
       }
@@ -215,7 +243,7 @@ export function TxFlow({
         </div>
       );
     case "submitted":
-      return <Submission hash={phase.hash} done={() => setPhase({ kind: "idle" })} />;
+      return <Submission hash={phase.hash} until={phase.until} done={() => setPhase({ kind: "idle" })} />;
     case "error":
       return (
         <div className="review">
