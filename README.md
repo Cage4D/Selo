@@ -178,10 +178,11 @@ Selo/
 
 ---
 
-## Team
+## Team — cracked2hack
 
-- **Johnny (`@Cage4D`)** — On-chain Aiken smart contracts, off-chain MeshJS SDK & CLI, devnet/attack/benchmark harnesses, and Cardano Preprod deployment.
-- **Enoch (`@Enoch208`)** — Frontend React + Vite dApp, CIP-30 wallet integration, and key-hiding provider proxy.
+- **Falade John (`@Cage4D`)** — On-chain Aiken smart contracts, off-chain MeshJS SDK & CLI, devnet/attack/benchmark harnesses, and Cardano Preprod deployment.
+- **Enoch Idowu (`@Enoch208`)** — Frontend React + Vite dApp, CIP-30 wallet integration, and key-hiding provider proxy.
+- **Peter Idowu** — Product strategy, market research, customer validation, and pitch.
 
 ---
 
