@@ -49,7 +49,7 @@ import {
   vaultRedeemerExercise,
   vaultRedeemerReclaim,
 } from "./index.js";
-import { resolveNetwork, waitForTx, waitUntil } from "./node.js";
+import { resolveNetwork, topupOnDevnet, waitForTx, waitUntil } from "./node.js";
 
 for (const path of ["../.env", ".env.local", ".env"]) {
   if (existsSync(path)) loadDotenv({ path, override: false });
@@ -79,7 +79,7 @@ async function createWallet(provider: YaciProvider, topups: string[]) {
   });
   await wallet.init();
   const address = await wallet.getChangeAddress();
-  for (const ada of topups) await provider.addressTopup(address, ada);
+  for (const ada of topups) await topupOnDevnet(provider, address, ada);
   for (let i = 0; i < 60; i++) {
     if ((await provider.fetchAddressUTxOs(address)).length >= topups.length) break;
     await wait(1000);

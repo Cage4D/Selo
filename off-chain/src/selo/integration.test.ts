@@ -32,7 +32,7 @@ import {
   unitToAsset,
   vestingClaimParts,
 } from "../index.js";
-import { resolveNetwork, waitForTx, waitUntil } from "../node.js";
+import { resolveNetwork, topupOnDevnet, waitForTx, waitUntil } from "../node.js";
 
 for (const path of ["../.env", ".env.local", ".env"]) {
   if (existsSync(path)) loadDotenv({ path, override: false });
@@ -101,7 +101,7 @@ async function createFundedWallet(
   await wallet.init();
   const address = await wallet.getChangeAddress();
   for (const ada of topups) {
-    await provider.addressTopup(address, ada);
+    await topupOnDevnet(provider, address, ada);
   }
   await poll(
     () => provider.fetchAddressUTxOs(address),

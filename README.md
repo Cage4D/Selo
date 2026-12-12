@@ -167,7 +167,7 @@ Read our hands-on feedback on both tools in [docs/devx-feedback.md](docs/devx-fe
 
 ```text
 Selo/
-├── on-chain/       Aiken smart contracts (vault + demo faucet) and 662 unit/fuzz tests
+├── on-chain/       Aiken smart contracts (vault, listing, writer_auth, faucet) and 782 unit/fuzz tests
 ├── off-chain/      Browser-safe TypeScript SDK, discovery, CLI, and deployments/preprod.json
 ├── frontend/       Vite + React dApp on Preprod, with a key-hiding provider proxy
 ├── devnet/         Automated Yaci DevKit integration, replay, and attack scripts

@@ -31,7 +31,7 @@ import {
   type SeriesTerms,
   unitToAsset,
 } from "./index.js";
-import { resolveNetwork, waitForTx } from "./node.js";
+import { resolveNetwork, topupOnDevnet, waitForTx } from "./node.js";
 
 for (const path of [".env.local", ".env", "../.env"]) {
   if (existsSync(path)) loadDotenv({ path, override: false });
@@ -85,7 +85,7 @@ async function createWallet(provider: YaciProvider, topups: string[]) {
   });
   await wallet.init();
   const address = await wallet.getChangeAddress();
-  for (const ada of topups) await provider.addressTopup(address, ada);
+  for (const ada of topups) await topupOnDevnet(provider, address, ada);
   for (let i = 0; i < 60; i++) {
     if ((await provider.fetchAddressUTxOs(address)).length >= topups.length) break;
     await wait(500);
