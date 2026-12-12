@@ -20,6 +20,9 @@ Concrete observations recorded from hour one while building Selo on `cardano-ini
 6. **Homebrew Aiken compiler tag drift**: Homebrew's Aiken reports `v1.1.24+unknown` vs `aikup`'s `v1.1.24+bacbeb3`, causing noisy `plutus.json` diffs across teammates even when script hashes are identical.
 7. **Unvalidated lock creation & missing `label` on `vesting.lockParts`**: `linear_vesting` cannot validate locks on creation (and documents that `start_time >= end_time` permanently locks funds), requiring downstream minting policies like Selo's `WriteGrant` to validate `VestingDatum` manually; `lockParts` also lacks an optional `label` field for `tx.output(LABEL)` resolution.
 8. **Min-UTxO headroom for multi-field `Settings` datums**: `launchParts` defaults to `1.5 ADA`, which is below the ledger minimum (`1.586 ADA` initial, `> 2 ADA` during `propose`) once `ProtocolSettings` holds more than a single `Bool`.
+9. **Mesh 2.0.1 `KoiosProvider.fetchCollectionAssets` builds broken units**: it returns `"undefined" + assetName` instead of `policyId + assetName`, so beacon-based vault discovery through Koios finds nothing. A small subclass that rebuilds the unit from the policy id fixes it; Blockfrost-compatible providers are unaffected.
+10. **Consuming the SDK from a browser app in a sibling package**: Node built-ins (`buffer`, `stream`, `util`, `events`, `process`) that Mesh needs could not be shimmed with `vite-plugin-node-polyfills`, because its shim ids are resolved from `off-chain/node_modules` (the importer's package), where they are not installed. Mapping each built-in to an absolute path in the frontend's own `node_modules` worked. A browser-ready entry in the scaffold's off-chain package would save every dApp team this step.
+11. **No key-hiding pattern for browser dApps**: the scaffold's provider setup assumes a Node process holding the key. A dApp has to add its own proxy (we use Vite's dev proxy locally and a small Edge function when hosted, with a path allowlist) so a Blockfrost or Demeter key never ships in the bundle. Blockfrost authenticates with `project_id` and Demeter's ports with `dmtr-api-key`, which a proxy also has to handle.
 
 ## Concrete Suggestions
 
@@ -28,3 +31,5 @@ Concrete observations recorded from hour one while building Selo on `cardano-ini
 - Make `propose` TTL configurable in the scaffold `ProtocolSettings` class and use a short window in devnet tests.
 - Support `DEMETER_URL` and `dmtr-api-key` header auth out of the box in `off-chain/src/node.ts`.
 - Export a reusable `validate_vesting_output` Aiken helper and add `label?: string` to `vesting.lockParts`.
+- Fix the unit construction in Mesh `KoiosProvider.fetchCollectionAssets`.
+- Offer a `--frontend` option that generates a browser dApp with the Node built-ins mapped and a key-hiding provider proxy.

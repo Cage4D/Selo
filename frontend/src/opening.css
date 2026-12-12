@@ -1,0 +1,44 @@
+@import "@fontsource-variable/instrument-sans";
+@import "./palette.css";
+
+/* Present in the document before the app or wallet SDK has loaded. */
+#opening {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5em;
+  background: #fff;
+  color: var(--ink);
+  font-family: "Instrument Sans Variable", "Helvetica Neue", Arial, sans-serif;
+  font-size: clamp(28px, 9.2vw, 64px);
+  font-weight: 510;
+  letter-spacing: -.04em;
+  line-height: 1.1;
+  user-select: none;
+  transition: opacity .46s ease;
+}
+#opening video {
+  width: 1.82em;
+  height: 1.82em;
+  object-fit: contain;
+  animation: mark-in .66s cubic-bezier(.22,.72,.22,1) backwards;
+  transition: transform .54s ease, opacity .32s ease;
+}
+#opening span {
+  animation: word-in .72s cubic-bezier(.22,.72,.22,1) backwards;
+  transition: transform .54s cubic-bezier(.5,0,.3,1), opacity .32s ease;
+}
+@keyframes word-in { from { opacity: 0; transform: translateY(.35em); } }
+@keyframes mark-in { from { opacity: 0; transform: scale(.8); } }
+#opening.leaving { opacity: 0; pointer-events: none; }
+#opening.leaving > * { opacity: 0; }
+#opening.leaving span:first-child { transform: translateX(-.9em); }
+#opening.leaving span:last-child { transform: translateX(.9em); }
+#opening.leaving video { transform: scale(.85); }
+#opening:not(.leaving) ~ #root .intro :is(h1 span, p, .line-link) { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  #opening { display: none; }
+}
