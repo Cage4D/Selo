@@ -1,0 +1,87 @@
+name: renew-quotes
+
+# Keeps the public Preprod market stocked. A seller's offer is valid for at most 24 hours by design,
+# so the standing offers lapse unless someone renews them. This job runs `renew-quotes` for the wallet
+# that wrote the standing vaults.
+#
+# Repository secrets (Settings > Secrets and variables > Actions):
+#   PREPROD_MNEMONIC   the wallet that wrote the standing vaults (test funds only)
+#   DEMETER_API_KEY    or BLOCKFROST_API_KEY: a Preprod provider key
+#   DEMETER_URL        optional: a Demeter endpoint other than the CLI's default
+# Workflows in forks never receive these secrets.
+
+on:
+  schedule:
+    # Every 8 hours. Offers are renewed for 23 hours, so two failed runs in a row still leave them open.
+    - cron: "17 */8 * * *"
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: Renew the offers for this many hours (1 to 24)
+        default: "23"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: renew-quotes
+  cancel-in-progress: false
+
+jobs:
+  renew:
+    if: github.repository == 'Cage4D/Selo'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        # Explicit bash runs with -eo pipefail, so a failed renewal is not hidden by `| tee`.
+        shell: bash
+        working-directory: off-chain
+    env:
+      CARDANO_NETWORK: preprod
+      MNEMONIC: ${{ secrets.PREPROD_MNEMONIC }}
+      DEMETER_API_KEY: ${{ secrets.DEMETER_API_KEY }}
+      BLOCKFROST_API_KEY: ${{ secrets.BLOCKFROST_API_KEY }}
+      DEMETER_URL: ${{ secrets.DEMETER_URL }}
+      HOURS: ${{ inputs.hours || '23' }}
+    steps:
+      - name: Check the secrets are set
+        working-directory: .
+        run: |
+          if [ -z "$MNEMONIC" ] || { [ -z "$DEMETER_API_KEY" ] && [ -z "$BLOCKFROST_API_KEY" ]; }; then
+            echo "::error::Add the PREPROD_MNEMONIC secret and a DEMETER_API_KEY or BLOCKFROST_API_KEY secret to this repository."
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: off-chain/package-lock.json
+      - run: npm ci --no-fund --no-audit
+      - run: npm run bundle-blueprint
+      - name: Renew the standing offers
+        run: |
+          # An unset variable lets the CLI use its default; an empty one would override it.
+          for v in DEMETER_URL DEMETER_API_KEY BLOCKFROST_API_KEY; do [ -n "${!v}" ] || unset "$v"; done
+          log="$RUNNER_TEMP/renew.log"
+          # renew-quotes stops at the first error, for example when someone buys from a vault mid-run.
+          # A new attempt reads every vault again, so retry a few times before failing.
+          for attempt in 1 2 3; do
+            if npx tsx src/cli.ts renew-quotes "$HOURS" 2>&1 | tee "$log"; then
+              renewed=$(grep -oE 'Renewed [0-9]+ vault quote' "$log" | grep -oE '[0-9]+' | tail -1 || true)
+              {
+                echo "### Standing offers"
+                grep -E '^Renewed ' "$log" || true
+              } >> "$GITHUB_STEP_SUMMARY"
+              if [ "${renewed:-0}" -eq 0 ]; then
+                echo "::error::No offer was renewed. Either PREPROD_MNEMONIC is not the wallet that wrote the standing vaults, or every standing vault is sold out and the market needs re-seeding (seed-preprod)."
+                exit 1
+              fi
+              exit 0
+            fi
+            echo "::warning::Attempt $attempt failed; retrying in 60 seconds."
+            sleep 60
+          done
+          echo "::error::Renewal failed three times. See the log above."
+          exit 1
