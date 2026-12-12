@@ -10,6 +10,9 @@ vi.mock("../src/lib/selo", () => ({
   STANDING_ADDRESSES: ["standing"],
   manifest: { settings: { policyId: "settings" } },
   provider: { fetchAddressUTxOs: vi.fn() },
+  TUSDM: { policyId: "faucet", assetNameHex: "7455534d" },
+  TPROJ: { policyId: "faucet", assetNameHex: "7450524f4a" },
+  unitOf: (a: { policyId: string; assetNameHex: string }) => (a.policyId === "" ? "lovelace" : a.policyId + a.assetNameHex),
 }));
 vi.mock("Selo-off-chain", () => ({
   discoverAllVaults: vi.fn(),

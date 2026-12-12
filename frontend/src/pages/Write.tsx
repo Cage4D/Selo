@@ -11,7 +11,7 @@ import { LotsInput, toLots } from "../components/LotsInput";
 import { LoadingStatus, Skeleton } from "../components/Skeleton";
 import { TxFlow } from "../components/TxFlow";
 import { settingsQuery, useMarket } from "../lib/data";
-import { ADA, TUSDM, assetLabel, fmt, fmtDate, kindOf, manifest, parseAmount, seriesTitle, strikePrice, underlyingOf, unitOf } from "../lib/selo";
+import { TX_WINDOW_MS, offerDeadline, ADA, TUSDM, assetLabel, fmt, fmtDate, kindOf, manifest, parseAmount, seriesTitle, strikePrice, underlyingOf, unitOf } from "../lib/selo";
 import { useWallet } from "../lib/wallet";
 import "./write.css";
 
@@ -253,7 +253,8 @@ export function Write() {
                     premiumAsset,
                     premiumNum: premiumBase,
                     premiumDen: 1n,
-                    offerUntilMs: BigInt(Math.min(Date.now() + offerMs - 60_000, Number(terms!.expiryMs) - 60_000)),
+                    offerUntilMs: offerDeadline(offerMs, terms!.expiryMs),
+                    txWindowMs: TX_WINDOW_MS,
                   })
                 }
               />

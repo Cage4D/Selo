@@ -10,6 +10,7 @@ import ArrowLeft02Icon from "@hugeicons/core-free-icons/ArrowLeft02Icon";
 import { TxFlow } from "../components/TxFlow";
 import { useMarket, type VaultRow, withFreshVault } from "../lib/data";
 import {
+  TX_WINDOW_MS,
   addrLink,
   assetLabel,
   fmt,
@@ -73,7 +74,7 @@ function BuyRow({ row }: { row: VaultRow }) {
           <TxFlow
             label="Buy"
             disabled={!valid}
-            build={() => withFreshVault(row, (r) => client!.buildBuy({ vaultUtxo: r.utxo, lots: n }))}
+            build={() => withFreshVault(row, (r) => client!.buildBuy({ vaultUtxo: r.utxo, lots: n, txWindowMs: TX_WINDOW_MS }), { samePrice: true })}
           />
         ) : <span className="muted">Offer closed</span>}
       </td>
@@ -108,7 +109,7 @@ export function ExercisePanel({ seriesHash, held, vaults }: { seriesHash: string
           <TxFlow
             label="Exercise"
             disabled={n === 0n || n > held || !target}
-            build={() => withFreshVault(target!, (r) => client!.buildExercise({ vaultUtxo: r.utxo, lots: n }))}
+            build={() => withFreshVault(target!, (r) => client!.buildExercise({ vaultUtxo: r.utxo, lots: n, txWindowMs: TX_WINDOW_MS }))}
           />
           {!target && n > 0n && <p className="muted">No single vault backs {n.toString()} open lots; try fewer.</p>}
         </>

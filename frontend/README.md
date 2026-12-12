@@ -22,7 +22,7 @@ every 20 seconds. Wallet balances are keyed by address and kept in memory.
 
 Run `npm test` for the cache and contrast checks and `npm run build` for a production build.
 `npm run test:live` (with `npm run dev` running and a provider key set) checks the wallet path against Preprod: a
-wallet-shaped CIP-30 payer builds a real Buy, and the node refuses it only for the missing signature. Point it at the
+wallet-shaped CIP-30 payer builds a real Buy and a real Write, and the node refuses each only for the missing signature. Point it at the
 hosted app with `SELO_BASE=https://selo-kappa.vercel.app`.
 
 ## Rendering the glass artwork
