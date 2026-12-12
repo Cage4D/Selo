@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { deserializeAddress } from "@meshsdk/core";
+import { WalletPrompt } from "../components/WalletPrompt";
 import { TxFlow } from "../components/TxFlow";
 import { useMarket, type VaultRow } from "../lib/data";
 import { VAULT_POLICY, assetLabel, fmt, fmtDate, seriesTitle, short } from "../lib/selo";
@@ -13,7 +14,7 @@ function freeLots(row: VaultRow): bigint {
   return capacity > q.open ? capacity - q.open : 0n;
 }
 
-function WriterVault({ row, refresh }: { row: VaultRow; refresh: () => void }) {
+function WriterVault({ row }: { row: VaultRow }) {
   const { client } = useWallet();
   const q = row.quote;
   const expired = BigInt(Date.now()) >= q.series.expiryMs;
@@ -26,7 +27,7 @@ function WriterVault({ row, refresh }: { row: VaultRow; refresh: () => void }) {
         <Link to={`/series/${q.seriesHash}`}>{seriesTitle(q.series)}</Link>
         <div className="muted">{short(q.vault.txHash)}#{q.vault.outputIndex}</div>
       </td>
-      <td>{fmt(q.collateralBalance, q.series.collateral)}</td>
+      <td data-label="Collateral">{fmt(q.collateralBalance, q.series.collateral)}</td>
       <td>{q.open.toString()} issued · {q.offered.toString()} offered · {free.toString()} free</td>
       <td>
         {q.strikeBalance > 0n ? <div>{fmt(q.strikeBalance, q.series.strike)} strike received</div> : null}
@@ -34,18 +35,18 @@ function WriterVault({ row, refresh }: { row: VaultRow; refresh: () => void }) {
       </td>
       <td className="actions">
         {expired ? (
-          <TxFlow label="Reclaim everything" build={() => client!.buildReclaim({ vaultUtxo: row.utxo })} onDone={refresh} />
+          <TxFlow label="Reclaim everything" build={() => client!.buildReclaim({ vaultUtxo: row.utxo })} />
         ) : (
           <>
-            <TxFlow label="Collect proceeds" build={() => client!.buildCollect({ vaultUtxo: row.utxo })} onDone={refresh} />
+            <TxFlow label="Collect proceeds" build={() => client!.buildCollect({ vaultUtxo: row.utxo })} />
             {free > 0n && (
               <div>
-                <input type="number" min={1} max={Number(free)} value={closeLots} onChange={(e) => setCloseLots(e.target.value)} style={{ width: "5em" }} />{" "}
+                <input aria-label="Free lots to withdraw" type="number" min={1} max={Number(free)} value={closeLots} onChange={(e) => setCloseLots(e.target.value)} style={{ width: "5em" }} />{" "}
                 <TxFlow
                   label="Withdraw free lots"
                   disabled={n === 0n || n > free}
                   build={() => client!.buildClose({ vaultUtxo: row.utxo, lots: n })}
-                  onDone={refresh}
+
                 />
               </div>
             )}
@@ -58,8 +59,19 @@ function WriterVault({ row, refresh }: { row: VaultRow; refresh: () => void }) {
 
 export function Portfolio() {
   const { address, balance, client } = useWallet();
-  const { vaults, series, refresh } = useMarket();
-  if (!client || !address) return <section><h2>Portfolio</h2><p>Connect a Preprod wallet to see your options and vaults.</p></section>;
+  const { vaults, series, error } = useMarket({ enabled: !!address });
+  if (!client || !address) return (
+    <section>
+      <h2>Portfolio</h2>
+      <div className="portfolio-start">
+        <img src="/art/put.webp" alt="" width="1536" height="1024" />
+        <h3>See your positions</h3>
+        <p>Connect a Preprod wallet to track balances, exercise options and manage your vaults.</p>
+        <WalletPrompt />
+        <Link to="/markets">Browse markets</Link>
+      </div>
+    </section>
+  );
 
   const optionUnits = [...balance.entries()].filter(([u, q]) => u.startsWith(VAULT_POLICY + "01") && q > 0n);
   let pkh = "";
@@ -92,19 +104,20 @@ export function Portfolio() {
           return (
             <div key={unit} className="card">
               <h4>{s ? <Link to={`/series/${s.seriesHash}`}>{seriesTitle(s.terms)}</Link> : assetLabel(unit)}</h4>
-              {s ? <ExercisePanel seriesHash={s.seriesHash} held={qty} /> : <p>{qty.toString()} held (series no longer listed)</p>}
+              {s ? <ExercisePanel vaults={vaults} seriesHash={s.seriesHash} held={qty} /> : <p>{qty.toString()} held · {series ? "Series no longer listed" : error ? "Series unavailable" : "Checking series…"}</p>}
             </div>
           );
         })
       )}
 
       <h3>Vaults you wrote</h3>
-      {mine.length === 0 ? (
+      {error && <p className="error" role="alert">{error}</p>}
+      {!vaults ? (!error && <p role="status">Checking vaults…</p>) : mine.length === 0 ? (
         <p className="muted">None yet. <Link to="/write">Write a covered call or cash-secured put.</Link></p>
       ) : (
-        <table>
+        <table className="stack">
           <thead><tr><th>Series</th><th>Collateral locked</th><th>Lots</th><th>Proceeds</th><th></th></tr></thead>
-          <tbody>{mine.map((r) => <WriterVault key={`${r.quote.vault.txHash}#${r.quote.vault.outputIndex}`} row={r} refresh={refresh} />)}</tbody>
+          <tbody>{mine.map((r) => <WriterVault key={`${r.quote.vault.txHash}#${r.quote.vault.outputIndex}`} row={r} />)}</tbody>
         </table>
       )}
     </section>

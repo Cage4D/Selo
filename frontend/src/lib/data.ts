@@ -1,64 +1,84 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { discoverAllVaults, summarizeSeries, type Quote, type SeriesSummary } from "Selo-off-chain";
+import { QueryClient, queryOptions, useQuery } from "@tanstack/react-query";
+import { discoverAllVaults, discoverVaultsAtAddresses, summarizeSeries, type Quote } from "Selo-off-chain";
 import type { UTxO } from "@meshsdk/core";
-import { POLL_MS, STANDING_ADDRESSES, VAULT_POLICY, provider } from "./selo";
+import { NETWORK, POLL_MS, STANDING_ADDRESSES, VAULT_POLICY, provider } from "./selo";
 
 export type VaultRow = { utxo: UTxO; quote: Quote };
 
-type Snapshot = { vaults: VaultRow[]; series: SeriesSummary[]; at: number };
+export const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: { staleTime: POLL_MS, gcTime: 5 * 60_000, retry: 1 },
+    mutations: { retry: false },
+  },
+});
 
-// One shared discovery loop for every page, so switching pages never re-scans the chain.
-let current: Snapshot | undefined;
-let inflight: Promise<Snapshot> | undefined;
-const listeners = new Set<(s: Snapshot) => void>();
+export const marketKey = ["market", NETWORK, VAULT_POLICY] as const;
 
-async function scan(): Promise<Snapshot> {
-  inflight ??= (async () => {
-    try {
-      const vaults = await discoverAllVaults(provider, VAULT_POLICY, { fallbackAddresses: STANDING_ADDRESSES });
-      const now = BigInt(Date.now());
-      const snap = { vaults, series: summarizeSeries(vaults, VAULT_POLICY, now), at: Date.now() };
-      current = snap;
-      listeners.forEach((l) => l(snap));
-      return snap;
-    } finally {
-      inflight = undefined;
-    }
-  })();
-  return inflight;
+function snapshot(vaults: VaultRow[]) {
+  return { vaults, series: summarizeSeries(vaults, VAULT_POLICY, BigInt(Date.now())) };
 }
 
-/** Live vaults and series, refreshed every 20 s while any page is mounted. */
-export function useMarket() {
-  const [snap, setSnap] = useState<Snapshot | undefined>(current);
-  const [error, setError] = useState<string>();
-  const refresh = useCallback(() => scan().then(() => setError(undefined)).catch((e) => setError(String(e?.message ?? e))), []);
+// Discovery looks up asset holders before reading their vaults. On a cold
+// visit the known addresses give us a verified, explicitly partial view first.
+// The full scan reads those addresses again at the end for up-to-date terms.
+export const previewQuery = queryOptions({
+  queryKey: [...marketKey, "standing", STANDING_ADDRESSES],
+  queryFn: async () => snapshot(await discoverVaultsAtAddresses(provider, STANDING_ADDRESSES, VAULT_POLICY)),
+  retry: false,
+  refetchOnWindowFocus: false,
+});
 
-  useEffect(() => {
-    listeners.add(setSnap);
-    if (!current || Date.now() - current.at > POLL_MS) void refresh();
-    const t = setInterval(() => void refresh(), POLL_MS);
-    return () => {
-      listeners.delete(setSnap);
-      clearInterval(t);
-    };
-  }, [refresh]);
+export const marketQuery = queryOptions({
+  queryKey: [...marketKey, "all"],
+  queryFn: async () => snapshot(await discoverAllVaults(provider, VAULT_POLICY, {
+    fallbackAddresses: STANDING_ADDRESSES,
+  })),
+  refetchInterval: POLL_MS,
+  refetchIntervalInBackground: false,
+});
 
-  return { vaults: snap?.vaults, series: snap?.series, updatedAt: snap?.at, error, refresh };
+export function preloadMarket() {
+  if (STANDING_ADDRESSES.length && !queryClient.getQueryData(marketQuery.queryKey)) {
+    void queryClient.prefetchQuery(previewQuery);
+  }
+  void queryClient.prefetchQuery(marketQuery);
 }
 
-/** Run an async loader, re-running when deps change; exposes loading/error. */
-export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]) {
-  const [state, setState] = useState<{ data?: T; error?: string; loading: boolean }>({ loading: true });
-  const seq = useRef(0);
-  const run = useCallback(() => {
-    const n = ++seq.current;
-    setState((s) => ({ ...s, loading: true }));
-    fn()
-      .then((data) => n === seq.current && setState({ data, loading: false }))
-      .catch((e) => n === seq.current && setState({ error: String(e?.message ?? e), loading: false }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-  useEffect(run, [run]);
-  return { ...state, reload: run };
+export function useMarket({ preview = false, enabled = true } = {}) {
+  const full = useQuery({ ...marketQuery, enabled });
+  const early = useQuery({
+    ...previewQuery,
+    enabled: enabled && preview && !full.data && STANDING_ADDRESSES.length > 0,
+  });
+  const partial = preview && !full.data && !!early.data?.vaults.length;
+  const data = partial ? early.data : full.data;
+  return {
+    vaults: data?.vaults,
+    series: data?.series,
+    updatedAt: (partial ? early.dataUpdatedAt : full.dataUpdatedAt) || undefined,
+    partial,
+    fetching: full.isFetching,
+    error: full.isPaused ? "Waiting for a network connection." : full.error?.message,
+    refresh: () => full.refetch({ cancelRefetch: false }),
+  };
+}
+
+export function balanceQuery(address?: string) {
+  return queryOptions({
+    queryKey: ["balance", NETWORK, address],
+    enabled: !!address,
+    // Discard balances as soon as the wallet disconnects or switches accounts.
+    gcTime: 0,
+    queryFn: async () => {
+      if (!address) throw new Error("No wallet connected.");
+      const utxos = await provider.fetchAddressUTxOs(address);
+      const balance = new Map<string, bigint>();
+      for (const { output } of utxos) {
+        for (const { unit, quantity } of output.amount) {
+          balance.set(unit, (balance.get(unit) ?? 0n) + BigInt(quantity));
+        }
+      }
+      return balance;
+    },
+  });
 }

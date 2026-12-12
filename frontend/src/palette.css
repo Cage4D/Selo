@@ -1,0 +1,22 @@
+:root {
+  --ink: #101b36;
+  --muted: #53617a;
+  --accent: #294bcc;
+  --accent-hover: #1f39a7;
+  --accent-soft: #e8eeff;
+  --surface: #ffffff;
+  --paper: #f7f9fd;
+  --line: #dbe2ef;
+  --tint: #f0f4fc;
+  --night: #0d162d;
+  --night-copy: #cbd5ec;
+  --night-link: #b7ccff;
+  --success: #116343;
+  --warning: #804508;
+  --warning-soft: #fff4df;
+  --error: #ab2344;
+  --call: #116466;
+  --call-soft: #e0f5f3;
+  --put: #65439a;
+  --put-soft: #f1ebff;
+}

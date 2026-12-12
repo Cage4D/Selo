@@ -1,14 +1,20 @@
 import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { marketKey } from "../lib/data";
 import { SeloError, getTxStatus, type BuiltIntentTx, type TxIntent } from "Selo-off-chain";
+import { Icon } from "./Icon";
+import CheckmarkCircle02Icon from "@hugeicons/core-free-icons/CheckmarkCircle02Icon";
+import HourglassIcon from "@hugeicons/core-free-icons/HourglassIcon";
+import { WalletPrompt } from "./WalletPrompt";
 import { useWallet } from "../lib/wallet";
-import { assetLabel, fmt, fmtDate, manifest, provider, short, txLink } from "../lib/selo";
+import { NETWORK, assetLabel, fmt, fmtDate, manifest, provider, short, txLink } from "../lib/selo";
 
 type Phase =
   | { kind: "idle" }
   | { kind: "building" }
   | { kind: "review"; tx: BuiltIntentTx }
   | { kind: "signing"; tx: BuiltIntentTx }
-  | { kind: "submitted"; hash: string; status: string }
+  | { kind: "submitted"; hash: string }
   | { kind: "error"; message: string };
 
 const ACTION_LABEL: Record<TxIntent["action"], string> = {
@@ -113,6 +119,35 @@ export function IntentView({ intent, fee }: { intent: TxIntent; fee?: bigint }) 
   );
 }
 
+function Submission({ hash, done }: { hash: string; done(): void }) {
+  const cache = useQueryClient();
+  const { refresh } = useWallet();
+  const { data: status } = useQuery({
+    queryKey: ["transaction", NETWORK, hash],
+    queryFn: () => getTxStatus(provider, hash),
+    refetchInterval: (query) => query.state.data === "confirmed" ? false : 5_000,
+    staleTime: Infinity,
+    retry: false,
+  });
+  const confirmed = status === "confirmed";
+  useEffect(() => {
+    if (!confirmed) return;
+    void refresh();
+    void cache.invalidateQueries({ queryKey: marketKey });
+  }, [confirmed, refresh, cache]);
+
+  return (
+    <div className="review">
+      <p>
+        <Icon icon={confirmed ? CheckmarkCircle02Icon : HourglassIcon} />{" "}
+        {confirmed ? "Confirmed on chain." : status === "unknown" ? "Checking transaction status…" : "Submitted, waiting for a block…"}{" "}
+        <a href={txLink(hash)} target="_blank" rel="noreferrer">View {short(hash)} on Cardanoscan</a>
+      </p>
+      {confirmed && <button className="secondary" onClick={done}>Done</button>}
+    </div>
+  );
+}
+
 /**
  * The one transaction flow every action uses: build → show the decoded effect → wallet signs → submit → track.
  * Nothing is signed before the user has seen what the transaction does.
@@ -121,34 +156,15 @@ export function TxFlow({
   label,
   build,
   disabled,
-  onDone,
 }: {
   label: string;
   build: () => Promise<BuiltIntentTx>;
   disabled?: boolean;
-  onDone?: () => void;
 }) {
-  const { client, refresh } = useWallet();
+  const { client } = useWallet();
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
 
-  useEffect(() => {
-    if (phase.kind !== "submitted" || phase.status === "confirmed") return;
-    const t = setInterval(async () => {
-      try {
-        const s = await getTxStatus(provider, phase.hash);
-        setPhase((p) => (p.kind === "submitted" ? { ...p, status: s } : p));
-        if (s === "confirmed") {
-          void refresh();
-          onDone?.();
-        }
-      } catch {
-        /* keep polling */
-      }
-    }, 5_000);
-    return () => clearInterval(t);
-  }, [phase, refresh, onDone]);
-
-  if (!client) return <button disabled>{label} (connect a Preprod wallet first)</button>;
+  if (!client) return <WalletPrompt action={label} />;
 
   const start = async () => {
     setPhase({ kind: "building" });
@@ -165,7 +181,7 @@ export function TxFlow({
     try {
       await tx.built.sign();
       const hash = await client.submitSigned(tx.built);
-      setPhase({ kind: "submitted", hash, status: "submitted" });
+      setPhase({ kind: "submitted", hash });
     } catch (e) {
       console.error(e);
       setPhase({ kind: "error", message: explainError(e) });
@@ -192,15 +208,7 @@ export function TxFlow({
         </div>
       );
     case "submitted":
-      return (
-        <div className="review">
-          <p>
-            {phase.status === "confirmed" ? "✅ Confirmed on chain." : "⏳ Submitted, waiting for a block (usually under a minute)…"}{" "}
-            <a href={txLink(phase.hash)} target="_blank" rel="noreferrer">View {short(phase.hash)} on Cardanoscan</a>
-          </p>
-          {phase.status === "confirmed" && <button className="secondary" onClick={() => setPhase({ kind: "idle" })}>Done</button>}
-        </div>
-      );
+      return <Submission hash={phase.hash} done={() => setPhase({ kind: "idle" })} />;
     case "error":
       return (
         <div className="review">

@@ -1,16 +1,19 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { premiumDue, strikeDue, type Quote } from "Selo-off-chain";
+import { Icon } from "../components/Icon";
+import ArrowLeft02Icon from "@hugeicons/core-free-icons/ArrowLeft02Icon";
 import { TxFlow } from "../components/TxFlow";
 import { useMarket, type VaultRow } from "../lib/data";
 import {
   addrLink,
+  assetLabel,
   fmt,
   fmtDate,
   kindOf,
   lotSentence,
   premiumPerLot,
-  seriesTitle,
+  underlyingOf,
   short,
   strikePrice,
   unitOf,
@@ -21,6 +24,7 @@ function LotsInput({ value, onChange, max }: { value: string; onChange: (v: stri
   return (
     <input
       type="number"
+      aria-label="Number of lots"
       min={1}
       max={Number(max)}
       step={1}
@@ -33,7 +37,7 @@ function LotsInput({ value, onChange, max }: { value: string; onChange: (v: stri
 
 const toLots = (v: string) => (/^\d+$/.test(v) && BigInt(v) > 0n ? BigInt(v) : 0n);
 
-function BuyRow({ row, refresh }: { row: VaultRow; refresh: () => void }) {
+function BuyRow({ row }: { row: VaultRow }) {
   const { client } = useWallet();
   const q = row.quote;
   const [lots, setLots] = useState("1");
@@ -41,20 +45,22 @@ function BuyRow({ row, refresh }: { row: VaultRow; refresh: () => void }) {
   const live = q.offered > 0n && BigInt(Date.now()) < q.offerUntilMs;
   return (
     <tr>
-      <td><a href={addrLink(q.address)} target="_blank" rel="noreferrer">{short(q.vault.txHash)}#{q.vault.outputIndex}</a></td>
-      <td>{q.offered.toString()}</td>
-      <td>{fmt(premiumPerLot(q), q.premiumAsset)}</td>
-      <td>{fmtDate(q.offerUntilMs)}</td>
+      <td data-label="Vault"><a href={addrLink(q.address)} target="_blank" rel="noreferrer">{short(q.vault.txHash)}#{q.vault.outputIndex}</a></td>
+      <td data-label="Lots offered">{q.offered.toString()}</td>
+      <td data-label="Premium / lot">{fmt(premiumPerLot(q), q.premiumAsset)}</td>
+      <td data-label="Offer open until">{fmtDate(q.offerUntilMs)}</td>
       <td>
         {live ? (
           <>
-            <LotsInput value={lots} onChange={setLots} max={q.offered} /> lots ={" "}
-            {n > 0n ? fmt(premiumDue(n, q.premiumNum, q.premiumDen), q.premiumAsset) : "—"}{" "}
+            <div className="offer-size">
+              <LotsInput value={lots} onChange={setLots} max={q.offered} />
+              <span>{n === 1n ? "lot" : "lots"} for {n > 0n ? fmt(premiumDue(n, q.premiumNum, q.premiumDen), q.premiumAsset) : "—"}</span>
+            </div>
             <TxFlow
               label="Buy"
               disabled={n === 0n || n > q.offered}
               build={() => client!.buildBuy({ vaultUtxo: row.utxo, lots: n })}
-              onDone={refresh}
+
             />
           </>
         ) : (
@@ -65,9 +71,8 @@ function BuyRow({ row, refresh }: { row: VaultRow; refresh: () => void }) {
   );
 }
 
-export function ExercisePanel({ seriesHash, held }: { seriesHash: string; held: bigint }) {
+export function ExercisePanel({ seriesHash, held, vaults }: { seriesHash: string; held: bigint; vaults?: VaultRow[] }) {
   const { client } = useWallet();
-  const { vaults, refresh } = useMarket();
   const [lots, setLots] = useState("1");
   const n = toLots(lots);
   const backing = (vaults ?? [])
@@ -94,7 +99,7 @@ export function ExercisePanel({ seriesHash, held }: { seriesHash: string; held: 
             label="Exercise"
             disabled={n === 0n || n > held || !target}
             build={() => client!.buildExercise({ vaultUtxo: target!.utxo, lots: n })}
-            onDone={refresh}
+
           />
           {!target && n > 0n && <p className="muted">No single vault backs {n.toString()} open lots; try fewer.</p>}
         </>
@@ -105,10 +110,10 @@ export function ExercisePanel({ seriesHash, held }: { seriesHash: string; held: 
 
 export function Series() {
   const { seriesHash = "" } = useParams();
-  const { vaults, series, refresh, error } = useMarket();
-  const { balance } = useWallet();
+  const { vaults, series, error } = useMarket();
+  const { address, balance } = useWallet();
   const s = series?.find((x) => x.seriesHash === seriesHash);
-  if (error) return <p className="error">{error}</p>;
+  if (error && !series) return <p role="alert" className="error">{error}</p>;
   if (!series) return <p>Scanning the chain for vaults…</p>;
   if (!s) return <p>Series not found. <Link to="/markets">Back to markets</Link></p>;
 
@@ -120,33 +125,33 @@ export function Series() {
 
   return (
     <section>
-      <p><Link to="/markets">← Markets</Link></p>
-      <h2>{seriesTitle(t)}</h2>
+      <Link className="back-link" to="/markets"><Icon icon={ArrowLeft02Icon} size={18} /> Markets</Link>
+      <h2>{assetLabel(underlyingOf(t))} {kindOf(t)}</h2>
+      {error && <p className="error" role="alert">Showing the last market snapshot. {error}</p>}
       <table className="kv">
         <tbody>
           <tr><th>Type</th><td>{kindOf(t)} ({lotSentence(t)})</td></tr>
           <tr><th>Strike</th><td>{strikePrice(t)}</td></tr>
           <tr><th>Expiry</th><td>{fmtDate(t.expiryMs)}</td></tr>
-          <tr><th>Settlement</th><td>Physical: the holder pays the strike and receives the locked collateral from a vault.</td></tr>
-          <tr><th>Options issued so far</th><td>{s.issuedBacking.toString()} (backed by {fmt(s.issuedBacking * t.lot, t.collateral)} locked in vaults)</td></tr>
+          <tr><th>Settlement</th><td>The holder pays the strike and receives the locked collateral from a vault.</td></tr>
+          <tr><th>Open options</th><td>{s.issuedBacking.toString()} (backed by {fmt(s.issuedBacking * t.lot, t.collateral)} locked in vaults)</td></tr>
           <tr><th>Option token</th><td><code>{short(s.optionUnit, 12)}</code></td></tr>
         </tbody>
       </table>
 
       <h3>Your position</h3>
-      {held > 0n ? <ExercisePanel seriesHash={seriesHash} held={held} /> : <p className="muted">You hold no options of this series.</p>}
+      {!address ? <p className="muted">Connect a wallet to see your position.</p> : held > 0n ? <ExercisePanel vaults={vaults} seriesHash={seriesHash} held={held} /> : <p className="muted">You hold no options of this series.</p>}
 
       <h3>Offers</h3>
       <p className="muted">
-        Each writer's vault holds the collateral. Options are minted only when you buy, so every token is fully backed.
-        Premium goes to the writer; Selo adds its protocol fee in the transaction.
+        Each writer locks collateral in a vault. When you buy, the writer receives the premium and you receive the option tokens. The transaction includes a protocol fee.
       </p>
-      <table>
+      <table className="stack">
         <thead>
           <tr><th>Vault</th><th>Lots offered</th><th>Premium / lot</th><th>Offer open until</th><th>Buy</th></tr>
         </thead>
         <tbody>
-          {rows.map((r) => <BuyRow key={`${r.quote.vault.txHash}#${r.quote.vault.outputIndex}`} row={r} refresh={refresh} />)}
+          {rows.map((r) => <BuyRow key={`${r.quote.vault.txHash}#${r.quote.vault.outputIndex}`} row={r} />)}
         </tbody>
       </table>
     </section>

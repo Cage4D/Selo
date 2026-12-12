@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
-import { reduceFraction, strikeDue, type SeriesTerms } from "Selo-off-chain";
+import { reduceFraction, type SeriesTerms } from "Selo-off-chain";
 import { TxFlow } from "../components/TxFlow";
 import { useMarket } from "../lib/data";
-import { ADA, TUSDM, fmt, kindOf, lotSentence, manifest, parseAmount, seriesTitle, unitOf } from "../lib/selo";
+import { ADA, TUSDM, fmt, fmtDate, lotSentence, manifest, parseAmount, seriesTitle, unitOf } from "../lib/selo";
 import { useWallet } from "../lib/wallet";
 
 const MAX_OFFER_HOURS = Number(manifest.vault.params.maxOfferWindowMs) / 3_600_000;
@@ -35,8 +35,8 @@ function customTerms(kind: "Call" | "Put", price: string, expiryMs: bigint): Ser
 
 export function Write() {
   const { client, balance } = useWallet();
-  const { series, refresh } = useMarket();
-  const [mode, setMode] = useState<string>("existing:0");
+  const { series, error } = useMarket();
+  const [selected, setSelected] = useState<string>();
   const [kind, setKind] = useState<"Call" | "Put">("Call");
   const [strike, setStrike] = useState("0.30");
   const [expiry, setExpiry] = useState("2027-01-31");
@@ -46,10 +46,12 @@ export function Write() {
 
   const existing = useMemo(() => (series ?? []).filter((s) => BigInt(Date.now()) < s.terms.expiryMs), [series]);
 
+  // Keep the chosen series stable if a refresh changes the order of vaults.
+  const mode = selected ?? existing[0]?.seriesHash ?? "";
   let terms: SeriesTerms | undefined;
   let termsError: string | undefined;
   try {
-    if (mode.startsWith("existing:")) terms = existing[Number(mode.slice(9))]?.terms;
+    if (mode !== "custom") terms = existing.find(s => s.seriesHash === mode)?.terms;
     else terms = customTerms(kind, strike, BigInt(Date.parse(`${expiry}T00:00:00Z`)));
   } catch (e) {
     termsError = e instanceof Error ? e.message : String(e);
@@ -68,46 +70,49 @@ export function Write() {
   const have = terms ? balance.get(unitOf(terms.collateral)) ?? 0n : 0n;
 
   return (
-    <section>
+    <section className="write-options">
       <h2>Write options</h2>
       <p className="muted">
-        Lock collateral in your own vault and offer option lots for a premium. Nothing is minted until someone buys:
-        a <b>covered call</b> locks ADA (the buyer may later pay you tUSDM at the strike for it); a{" "}
-        <b>cash-secured put</b> locks tUSDM (the buyer may later sell you ADA at the strike).
+        Lock ADA for a <b>covered call</b> or tUSDM for a <b>cash-secured put</b>. Set the premium per lot. Your vault issues tokens only when someone buys.
       </p>
 
       <fieldset>
         <legend>Series</legend>
-        <select value={mode} onChange={(e) => setMode(e.target.value)}>
-          {existing.map((s, i) => (
-            <option key={s.seriesHash} value={`existing:${i}`}>Join: {seriesTitle(s.terms)}</option>
+        {error && <p className="error" role="alert">Could not load series. {error}</p>}
+        <select aria-label="Option series" value={mode} onChange={(e) => setSelected(e.target.value)}>
+          {mode !== "custom" && !terms && <option disabled value={mode}>
+            {selected ? "Selected series unavailable" : series || error ? "No series available" : "Loading series…"}
+          </option>}
+          {existing.map((s) => (
+            <option key={s.seriesHash} value={s.seriesHash}>{seriesTitle(s.terms)}</option>
           ))}
-          <option value="custom">New series (custom strike and expiry)</option>
+          <option value="custom">Create a new series</option>
         </select>
         {mode === "custom" && (
           <div className="grid">
             <label>Type <select value={kind} onChange={(e) => setKind(e.target.value as "Call" | "Put")}><option>Call</option><option>Put</option></select></label>
-            <label>Strike (tUSDM per ADA) <input value={strike} onChange={(e) => setStrike(e.target.value)} /></label>
+            <label>Strike (tUSDM per ADA) <input inputMode="decimal" value={strike} onChange={(e) => setStrike(e.target.value)} /></label>
             <label>Expiry (00:00 UTC) <input type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} /></label>
           </div>
         )}
         {termsError && <p className="error">{termsError}</p>}
-        {terms && <p>{kindOf(terms)}: {lotSentence(terms)}. Strike paid per lot: {fmt(strikeDue(1n, terms.lot, terms.strikeNum, terms.strikeDen), terms.strike)}.</p>}
+        {terms && <p className="muted">{lotSentence(terms)}. Expires {fmtDate(terms.expiryMs)}.</p>}
       </fieldset>
 
       <fieldset>
         <legend>Offer</legend>
         <div className="grid">
           <label>Lots to offer <input type="number" min={1} value={lots} onChange={(e) => setLots(e.target.value)} /></label>
-          <label>Premium per lot (tUSDM) <input value={premium} onChange={(e) => setPremium(e.target.value)} /></label>
-          <label>Offer open for (hours, max {MAX_OFFER_HOURS}) <input type="number" min={1} max={MAX_OFFER_HOURS} value={hours} onChange={(e) => setHours(e.target.value)} /></label>
+          <label>Premium per lot (tUSDM) <input inputMode="decimal" value={premium} onChange={(e) => setPremium(e.target.value)} /></label>
+          <label>Hours on sale (max {MAX_OFFER_HOURS}) <input type="number" min={1} max={MAX_OFFER_HOURS} value={hours} onChange={(e) => setHours(e.target.value)} /></label>
         </div>
         {premiumError && <p className="error">{premiumError}</p>}
         {terms && n > 0n && (
-          <p>
-            You lock <b>{fmt(lockAmount, terms.collateral)}</b> (you hold {fmt(have, terms.collateral)}). If all {n.toString()} lots sell you
-            earn {fmt(n * premiumBase, TUSDM)} in premium, minus the protocol fee.
-          </p>
+          <dl className="offer-summary">
+            <div><dt>Collateral required</dt><dd>{fmt(lockAmount, terms.collateral)}</dd></div>
+            {client && <div><dt>Wallet balance</dt><dd>{fmt(have, terms.collateral)}</dd></div>}
+            <div><dt>Premium if all lots sell, before fees</dt><dd>{premiumError ? "—" : fmt(n * premiumBase, TUSDM)}</dd></div>
+          </dl>
         )}
       </fieldset>
 
@@ -124,7 +129,7 @@ export function Write() {
             offerUntilMs: BigInt(Math.min(Date.now() + offerMs - 60_000, Number(terms!.expiryMs) - 60_000)),
           })
         }
-        onDone={refresh}
+
       />
     </section>
   );

@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { SeloClient } from "Selo-off-chain";
-import { makeClient, provider } from "./selo";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { balanceQuery } from "./data";
+import { makeClient } from "./selo";
 
 /** The subset of a CIP-30 wallet API we use. */
 type Cip30Api = {
@@ -45,23 +47,18 @@ type WalletState = {
 
 const Ctx = createContext<WalletState | null>(null);
 const STORAGE_KEY = "selo.wallet";
+const emptyBalance: Balance = new Map();
 
 export function WalletProvider({ children }: { children: ReactNode }) {
   const [walletId, setWalletId] = useState<string>();
   const [address, setAddress] = useState<string>();
   const [networkId, setNetworkId] = useState<number>();
   const [client, setClient] = useState<SeloClient>();
-  const [balance, setBalance] = useState<Balance>(new Map());
+  const cache = useQueryClient();
+  const { data: balance = emptyBalance, error: balanceError } = useQuery(balanceQuery(address));
   const [hasCollateral, setHasCollateral] = useState<boolean>();
   const [error, setError] = useState<string>();
   const [connecting, setConnecting] = useState(false);
-
-  const loadBalance = useCallback(async (addr: string) => {
-    const utxos = await provider.fetchAddressUTxOs(addr);
-    const b: Balance = new Map();
-    for (const u of utxos) for (const a of u.output.amount) b.set(a.unit, (b.get(a.unit) ?? 0n) + BigInt(a.quantity));
-    setBalance(b);
-  }, []);
 
   const connect = useCallback(
     async (id: string) => {
@@ -81,12 +78,12 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         const payer = await c.builder.readPayer(api as never);
         const readCollateral = api.getCollateral ?? api.experimental?.getCollateral;
         const collateral = (await readCollateral?.call(api).catch(() => undefined)) ?? [];
+        await cache.fetchQuery(balanceQuery(payer.changeAddress));
         setHasCollateral(collateral.length > 0);
         setClient(c);
         setAddress(payer.changeAddress);
         setWalletId(id);
         localStorage.setItem(STORAGE_KEY, id);
-        await loadBalance(payer.changeAddress);
       } catch (e) {
         setClient(undefined);
         setAddress(undefined);
@@ -97,7 +94,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         setConnecting(false);
       }
     },
-    [loadBalance],
+    [cache],
   );
 
   const disconnect = useCallback(() => {
@@ -105,14 +102,13 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     setWalletId(undefined);
     setAddress(undefined);
     setClient(undefined);
-    setBalance(new Map());
     setNetworkId(undefined);
     setHasCollateral(undefined);
   }, []);
 
   const refresh = useCallback(async () => {
-    if (address) await loadBalance(address).catch(() => undefined);
-  }, [address, loadBalance]);
+    if (address) await cache.invalidateQueries({ queryKey: balanceQuery(address).queryKey });
+  }, [address, cache]);
 
   // Reconnect silently to the last wallet (extensions inject window.cardano shortly after load).
   useEffect(() => {
@@ -125,8 +121,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   }, [connect]);
 
   const value = useMemo(
-    () => ({ walletId, address, networkId, client, balance, hasCollateral, error, connecting, connect, disconnect, refresh }),
-    [walletId, address, networkId, client, balance, hasCollateral, error, connecting, connect, disconnect, refresh],
+    () => ({ walletId, address, networkId, client, balance, hasCollateral, error: error ?? balanceError?.message, connecting, connect, disconnect, refresh }),
+    [walletId, address, networkId, client, balance, hasCollateral, error, balanceError, connecting, connect, disconnect, refresh],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

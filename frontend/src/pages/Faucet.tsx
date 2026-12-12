@@ -18,13 +18,13 @@ export function Faucet() {
         <a href="https://docs.cardano.org/cardano-testnets/tools/faucet" target="_blank" rel="noreferrer">Cardano testnet faucet</a>{" "}
         (choose <b>Preprod</b>), then set about 5 ADA as collateral in your wallet's settings.
       </p>
-      <table>
+      <table className="stack">
         <thead><tr><th>Token</th><th>You hold</th><th></th></tr></thead>
         <tbody>
           {[{ token: "tUSDM" as const, asset: TUSDM }, { token: "tPROJ" as const, asset: TPROJ }].map(({ token, asset }) => (
             <tr key={token}>
-              <td>{token}</td>
-              <td>{fmt(balance.get(unitOf(asset)) ?? 0n, asset)}</td>
+              <td data-label="Token">{token}</td>
+              <td data-label="You hold">{fmt(balance.get(unitOf(asset)) ?? 0n, asset)}</td>
               <td>
                 <TxFlow label={`Mint ${fmt(AMOUNT, asset)}`} build={() => client!.buildFaucet({ token, amount: AMOUNT })} />
               </td>
