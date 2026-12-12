@@ -1,0 +1,11 @@
+# Keep secrets and heavy local artifacts out of Vercel CLI uploads (the build only needs frontend/, off-chain/, blueprint/).
+**/.env.local
+**/.env.*.local
+off-chain/.env
+**/node_modules
+**/dist
+logs/
+devnet/
+on-chain/build/
+on-chain/.aiken/
+.git/

@@ -4,6 +4,8 @@
 
 [![CI](https://github.com/Cage4D/Selo/actions/workflows/test.yml/badge.svg)](https://github.com/Cage4D/Selo/actions/workflows/test.yml)
 
+**Try it on Preprod: [selo-kappa.vercel.app](https://selo-kappa.vercel.app)** — connect a CIP-30 wallet (Lace, Eternl) set to Preprod. Test assets only; nothing has real value.
+
 Selo lets anyone on Cardano create, buy, and settle **fully backed options** — without a middleman or a price feed.
 
 A seller locks the assets they are willing to trade inside a vault and names an upfront fee (a **premium**). A buyer pays that premium and receives standard Cardano option tokens right away. Before the expiration date, any holder can trade those tokens for the locked assets at the agreed price; if they don't, the seller simply takes their assets back.
@@ -58,6 +60,8 @@ just benchmark
 ### Use the dApp on Preprod
 
 The web app in [`frontend/`](frontend/) runs the whole loop against the live Preprod deployment: connect a CIP-30 wallet (Lace, Eternl) on Preprod, get 1,000 test tUSDM from the faucet, browse the standing series, buy, exercise, write a covered call or cash-secured put, and manage your vaults. Every transaction is decoded in plain words before you sign it.
+
+**Hosted:** [https://selo-kappa.vercel.app](https://selo-kappa.vercel.app) — no setup or key needed. To run it locally instead:
 
 ```bash
 # Any Blockfrost-compatible Preprod key; a free Blockfrost project id works as-is
