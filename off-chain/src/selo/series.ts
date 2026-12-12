@@ -1,4 +1,4 @@
-import { mConStr0, resolveDataHash } from "@meshsdk/core";
+import { deserializeAddress, mConStr0, resolveDataHash } from "@meshsdk/core";
 import { nftNameFromRef } from "@contracts-library/meshjs";
 
 import {
@@ -182,6 +182,15 @@ export function validateTerms(terms: SeriesTerms, ownPolicy?: string): void {
 export function validateSeloParams(params: SeloParams): void {
   if (params.feeBps < 0n) {
     throw new SeloError("INVALID_PARAMS", "feeBps must be >= 0");
+  }
+  try {
+    deserializeAddress(params.feeAddress);
+  } catch (err) {
+    throw new SeloError(
+      "INVALID_PARAMS",
+      `feeAddress is not a valid Cardano address: ${params.feeAddress}`,
+      err,
+    );
   }
   if (params.minDepositLovelace < 0n) {
     throw new SeloError("INVALID_PARAMS", "minDepositLovelace must be >= 0");

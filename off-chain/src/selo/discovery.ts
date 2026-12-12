@@ -13,6 +13,7 @@ import {
   type PlutusJson,
 } from "./datum.js";
 import {
+  assetsEqual,
   assetToUnit,
   BEACON_PREFIX,
   beaconTokenName,
@@ -20,12 +21,16 @@ import {
   OPTION_PREFIX,
   optionTokenName,
   seriesHash,
+  validateTerms,
 } from "./series.js";
 import {
   type Credential,
+  MAX_FRACTION_CAP,
+  MAX_LOTS_CAP,
   type OutRef,
   type Quote,
   type SeriesSummary,
+  type SeriesTerms,
   type TxStatus,
 } from "./types.js";
 
@@ -40,9 +45,11 @@ function qtyOfUnit(utxo: UTxO, unit: string): bigint {
 /**
  * Validate and parse a candidate vault UTxO before displaying it to users (§23):
  * - payment script hash matches `vaultPolicyId`
- * - inline datum decodes cleanly as `VaultDatum`
+ * - no reference script attached (W4/S3)
+ * - inline datum decodes cleanly as statically valid `VaultDatum` (W5/S1)
  * - carries exactly 1 series beacon matching `seriesHash(datum.terms)`
- * - satisfies the combined collateral + deposit floor
+ * - holds ONLY allowed assets (`lovelace`, collateral, strike, beacon) (I9)
+ * - satisfies the combined collateral + deposit floor (I1)
  */
 export function parseAuthenticVault(
   utxo: UTxO,
@@ -51,9 +58,44 @@ export function parseAuthenticVault(
   try {
     const addr = deserializeAddress(utxo.output.address);
     if (addr.scriptHash !== vaultPolicyId) return null;
+    if (utxo.output.scriptRef) return null;
     if (!utxo.output.plutusData) return null;
 
     const datum = decodeVaultDatum(utxo.output.plutusData);
+    validateTerms(datum.terms, vaultPolicyId);
+
+    if (
+      !/^[0-9a-f]{64}$/i.test(datum.vaultId) ||
+      datum.open < 0n ||
+      datum.offered < 0n ||
+      datum.open + datum.offered > MAX_LOTS_CAP ||
+      datum.deposit < 0n ||
+      datum.premiumDen <= 0n ||
+      datum.premiumDen > MAX_FRACTION_CAP ||
+      (!assetsEqual(datum.premiumAsset, datum.terms.collateral) &&
+        !assetsEqual(datum.premiumAsset, datum.terms.strike))
+    ) {
+      return null;
+    }
+
+    if (datum.offered > 0n) {
+      if (
+        datum.premiumNum <= 0n ||
+        datum.premiumNum > MAX_FRACTION_CAP ||
+        datum.offerUntilMs <= 0n ||
+        datum.offerUntilMs > datum.terms.expiryMs ||
+        datum.offerUntilMs % 1000n !== 0n
+      ) {
+        return null;
+      }
+    } else if (
+      datum.premiumNum < 0n ||
+      datum.premiumNum > MAX_FRACTION_CAP ||
+      datum.offerUntilMs !== 0n
+    ) {
+      return null;
+    }
+
     const sh = seriesHash(datum.terms);
     const beaconName = beaconTokenName(sh);
     const optName = optionTokenName(sh);
@@ -61,9 +103,16 @@ export function parseAuthenticVault(
 
     if (qtyOfUnit(utxo, beaconUnit) !== 1n) return null;
 
-    const lovelace = qtyOfUnit(utxo, "lovelace");
     const collUnit = assetToUnit(datum.terms.collateral);
     const strikeUnit = assetToUnit(datum.terms.strike);
+    const allowedUnits = new Set(["lovelace", collUnit, strikeUnit, beaconUnit]);
+    for (const a of utxo.output.amount) {
+      if (BigInt(a.quantity) !== 0n && !allowedUnits.has(a.unit)) {
+        return null;
+      }
+    }
+
+    const lovelace = qtyOfUnit(utxo, "lovelace");
     const collBal = qtyOfUnit(utxo, collUnit);
     const strikeBal = qtyOfUnit(utxo, strikeUnit);
 
@@ -179,6 +228,42 @@ export async function discoverAllVaults(
   return discoverVaultsAtAddresses(fetcher, [...addresses], vaultPolicyId);
 }
 
+/**
+ * Exact BigInt comparison of two offers' per-lot premium in the SAME currency.
+ * Returns -1, 0, or 1 without floating-point rounding.
+ */
+export function comparePremiumPerLot(a: Quote, b: Quote): number {
+  const lhs = a.premiumNum * b.premiumDen;
+  const rhs = b.premiumNum * a.premiumDen;
+  return lhs < rhs ? -1 : lhs > rhs ? 1 : 0;
+}
+
+function sortOffersByCurrencyAndAsk(offers: Quote[]): Quote[] {
+  return [...offers].sort((a, b) => {
+    const unitA = assetToUnit(a.premiumAsset);
+    const unitB = assetToUnit(b.premiumAsset);
+    if (unitA !== unitB) return unitA < unitB ? -1 : 1;
+    const cmp = comparePremiumPerLot(a, b);
+    if (cmp !== 0) return cmp;
+    return `${a.vault.txHash}#${a.vault.outputIndex}`.localeCompare(
+      `${b.vault.txHash}#${b.vault.outputIndex}`,
+    );
+  });
+}
+
+/**
+ * Lowest valid asking quote per premium currency (§23: never compare ADA and
+ * stablecoin premiums directly).
+ */
+export function bestAsksByCurrency(offers: Quote[]): Map<string, Quote> {
+  const best = new Map<string, Quote>();
+  for (const q of sortOffersByCurrencyAndAsk(offers)) {
+    const unit = assetToUnit(q.premiumAsset);
+    if (!best.has(unit)) best.set(unit, q);
+  }
+  return best;
+}
+
 /** Group authentic vaults into series summaries with live offers filtered by `nowMs`. */
 export function summarizeSeries(
   vaults: Array<{ utxo: UTxO; quote: Quote }>,
@@ -213,6 +298,9 @@ export function summarizeSeries(
       summary.liveOffers.push(quote);
     }
   }
+  for (const summary of bySeries.values()) {
+    summary.liveOffers = sortOffersByCurrencyAndAsk(summary.liveOffers);
+  }
   return [...bySeries.values()];
 }
 
@@ -240,15 +328,17 @@ export async function listOffers(
   const vaults = await discoverAllVaults(fetcher, vaultPolicyId, {
     fallbackAddresses: options?.fallbackAddresses,
   });
-  const live = vaults
-    .map((v) => v.quote)
-    .filter(
-      (q) =>
-        q.offered > 0n &&
-        q.offerUntilMs > nowMs &&
-        q.series.expiryMs > nowMs &&
-        (!options?.seriesHash || q.seriesHash === options.seriesHash),
-    );
+  const live = sortOffersByCurrencyAndAsk(
+    vaults
+      .map((v) => v.quote)
+      .filter(
+        (q) =>
+          q.offered > 0n &&
+          q.offerUntilMs > nowMs &&
+          q.series.expiryMs > nowMs &&
+          (!options?.seriesHash || q.seriesHash === options.seriesHash),
+      ),
+  );
   const start = options?.cursor ?? 0;
   const limit = options?.limit ?? 50;
   const page = live.slice(start, start + limit);
@@ -320,18 +410,27 @@ export type VerifiedGrant = {
   recoveryTimeMs: bigint;
 };
 
-/** Inspect ContractsLibrary linear vesting UTxOs that hold Selo options. */
+/**
+ * Inspect ContractsLibrary linear vesting UTxOs that hold Selo options.
+ * Filters out malformed locks (reference scripts, foreign native assets,
+ * non-positive totals, or inverted schedules) and optionally checks schedule
+ * buffers against known series terms.
+ */
 export async function getGrants(
   fetcher: IFetcher,
   vaultPolicyId: string,
   networkId: 0 | 1 = 0,
+  options?: {
+    seriesByHash?: Map<string, SeriesTerms>;
+    minGrantBufferMs?: bigint;
+  },
 ): Promise<VerifiedGrant[]> {
   const addr = vestingScriptAddress(networkId);
   const utxos = await fetcher.fetchAddressUTxOs(addr);
   const grants: VerifiedGrant[] = [];
 
   for (const utxo of utxos) {
-    if (!utxo.output.plutusData) continue;
+    if (!utxo.output.plutusData || utxo.output.scriptRef) continue;
     try {
       const json = deserializeDatum<PlutusJson>(utxo.output.plutusData);
       if (constrIndex(json) !== 0 || (json.fields?.length ?? 0) !== 6) continue;
@@ -344,28 +443,61 @@ export async function getGrants(
       if (constrIndex(item) !== 0 || (item.fields?.length ?? 0) !== 3) continue;
       const policy = item.fields![0]?.bytes;
       const name = item.fields![1]?.bytes;
-      const total = item.fields![2]?.int;
+      const totalRaw = item.fields![2]?.int;
       if (
         policy !== vaultPolicyId ||
         !name ||
         name.length !== 58 ||
         !name.startsWith(OPTION_PREFIX) ||
-        total === undefined
+        totalRaw === undefined ||
+        startRaw?.int === undefined ||
+        endRaw?.int === undefined ||
+        recRaw?.int === undefined
       ) {
         continue;
       }
+
+      const total = BigInt(totalRaw);
+      const startTimeMs = BigInt(startRaw.int);
+      const endTimeMs = BigInt(endRaw.int);
+      const recoveryTimeMs = BigInt(recRaw.int);
+      if (total <= 0n || !(startTimeMs < endTimeMs && endTimeMs < recoveryTimeMs)) {
+        continue;
+      }
+
       const optionUnit = policy + name;
+      const allowed = new Set(["lovelace", optionUnit]);
+      if (
+        utxo.output.amount.some(
+          (a) => BigInt(a.quantity) !== 0n && !allowed.has(a.unit),
+        )
+      ) {
+        continue;
+      }
+
+      const sh = name.slice(2);
+      const series = options?.seriesByHash?.get(sh);
+      if (series) {
+        const buffer = options?.minGrantBufferMs ?? 0n;
+        if (
+          endTimeMs + buffer > series.expiryMs ||
+          recoveryTimeMs < series.expiryMs
+        ) {
+          continue;
+        }
+      }
+
       grants.push({
         utxo,
         beneficiary,
         locker,
         optionUnit,
-        seriesHash: name.slice(2),
-        total: BigInt(total),
+        seriesHash: sh,
+        total,
         remaining: qtyOfUnit(utxo, optionUnit),
-        startTimeMs: BigInt(startRaw!.int!),
-        endTimeMs: BigInt(endRaw!.int!),
-        recoveryTimeMs: BigInt(recRaw!.int!),
+        startTimeMs,
+        endTimeMs,
+        recoveryTimeMs,
       });
     } catch {
       continue;
@@ -375,7 +507,12 @@ export async function getGrants(
   return grants;
 }
 
-/** Idempotent transaction status check by hash. */
+/**
+ * Idempotent transaction status check by hash (§24 / §30.4):
+ * - `"confirmed"` when outputs are indexed
+ * - `"pending"` when provider returns 404 / not found
+ * - `"unknown"` on network, 5xx, or unexpected provider errors
+ */
 export async function getTxStatus(
   fetcher: IFetcher,
   txHash: string,
@@ -383,7 +520,14 @@ export async function getTxStatus(
   try {
     const utxos = await fetcher.fetchUTxOs(txHash);
     return utxos.length > 0 ? "confirmed" : "pending";
-  } catch {
-    return "pending";
+  } catch (err) {
+    const status =
+      (err as { response?: { status?: number }; status?: number })?.response?.status ??
+      (err as { status?: number })?.status;
+    const msg = err instanceof Error ? err.message : String(err);
+    if (status === 404 || /\b404\b|not found/i.test(msg)) {
+      return "pending";
+    }
+    return "unknown";
   }
 }

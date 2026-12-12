@@ -202,9 +202,12 @@ export async function launchSettings(
 ): Promise<{ built: BuiltTx; deployment: SettingsDeployment; params: SeloParams }> {
   const builder = new TxBuilder({ network: input.network, provider: input.provider });
   const { utxos, changeAddress } = await builder.readPayer(input.wallet);
-  const seed = utxos[0];
+  const seed = utxos.find((u) => !u.script);
   if (seed === undefined) {
-    throw new SeloError("INSUFFICIENT_FUNDS", "No UTxOs found in wallet");
+    throw new SeloError(
+      "INSUFFICIENT_FUNDS",
+      "No spendable non-script UTxOs found in wallet",
+    );
   }
 
   const params = input.params ?? defaultPreprodSeloParams(changeAddress);

@@ -85,11 +85,14 @@ For each asset `a` in a vault holding `N = open`, `O = offered`, `L = lot`, `D =
 | I8 | Immutable series terms, identity and address | `expect_vault_continuation` preserves exact `address` (including stake credential), `terms`, `writer`, `vault_id`, `premium_asset`, `deposit` |
 | I9 | Allowed asset set enforced | Valid asset IDs, `collateral != strike`, own policy banned as collateral/strike, foreign native tokens rejected |
 | I10 | Beacon authenticity and lifecycle | Exactly 1 beacon minted at creation, preserved on continuations, burned on `Reclaim`; voluntary burns outside vault spends cannot burn beacons |
+| I11 | Optional resale bounded and authentic *(P1)* | Deferred to P1 (`listing.ak`); not deployed in P0 |
 | I12 | Governance cannot block exits or alter obligations | `Exercise`, `Close`, `Collect`, `Amend`, `Reclaim` never read Settings; invalid Settings fail W10 on new writes/grants/buys only |
 | I13 | Only issued (`open`) lots are assignable | `Exercise` checks `0 < lots <= datum.open`; `Write` sets `open = 0` |
 | I14 | Full rounded-up premium paid before option mint | `Buy` checks exact `+n` mint and continuation balance `>= input + premium_due(n)` on `premium_asset` |
 | I15 | Independent quote deadline enforced | `Buy` enforces `hi <= min(offer_until, expiry)`; `Amend` renews/reprices unsold lots only; sell-out clears `offer_until = 0` |
 | I16 | Verified vested grant delivery | `WriteGrant` checks pinned `vesting_hash` (`None` disables grants), exact enterprise address, inline `VestingDatum`, schedule/buffer/recovery bounds, and exact single-asset bundle |
+| I17 | User transaction accounting and confirmation integrity | Off-chain SDK uses exact `bigint` math, validates vault authenticity & parameters before building, previews decoded `TxIntent` outputs/fees/support ADA, and separates `pending` vs `confirmed` vs `unknown` status |
+| I18 | Honest market activity and capacity reporting | Discovery separates `lotsForSale` (`offered`) from `issuedBacking` (`open`), sorts comparable currencies only (`bestAsksByCurrency`), and labels team-seeded capacity separately from organic volume |
 
 ## 7. Threat Model & Trust Boundaries
 

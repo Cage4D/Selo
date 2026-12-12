@@ -26,11 +26,14 @@ Every protocol invariant has at least one attack-first negative test in `on-chai
 | I8 | Immutable terms, identity & full address | `expect_vault_continuation` exact equality | `attack_i8_buy_cannot_change_stake_credential` | `Buy changes vault stake credential` |
 | I9 | Allowed asset set enforced | W5, W8, S1, S3 (`is_valid_terms`, `allowed_assets_only`) | `attack_w5_own_policy_collateral_rejected`, `attack_w5_non_reduced_strike_rejected`, `attack_w8_foreign_token_rejected` | Enforced on-chain & in `parseAuthenticVault` |
 | I10 | Beacon authenticity & lifecycle | W7, S1–S3, `Burn` option-prefix guard | `attack_i10_reclaim_without_beacon_burn_rejected`, `attack_i10_voluntary_beacon_burn_outside_vault_rejected` | Enforced on-chain & in discovery |
-| I12 | Governance cannot block exits or alter obligations | Settings read only on `Write`/`WriteGrant`/`Buy` + W10 | `attack_w3_write_when_paused_rejected`, `attack_w3_write_missing_settings_rejected`, `attack_w10_negative_fee_settings_rejected`, `attack_w10_negative_deposit_settings_rejected`, `attack_w10_inverted_durations_rejected`, `attack_i12_buy_blocked_when_paused` | Verified in `integration.test.ts` (Scenario 7: paused + closed Settings) |
+| I11 | Optional resale bounded & authentic *(P1)* | Deferred to P1 (`listing.ak`) | N/A in P0 | N/A in P0 |
+| I12 | Governance cannot block exits or alter obligations | Settings read only on `Write`/`WriteGrant`/`Buy` + W10 | `attack_w3_write_when_paused_rejected`, `attack_w3_write_missing_settings_rejected`, `attack_w10_negative_fee_settings_rejected`, `attack_w10_negative_deposit_settings_rejected`, `attack_w10_inverted_durations_rejected`, `attack_i12_buy_blocked_when_paused` | Verified in `integration.test.ts` (Scenario 7 & 9–10: paused, invalid & closed Settings) |
 | I13 | Only issued (`open`) lots are assignable | `Write` `open == 0`, `Exercise` `lots <= open` | `attack_w7_plain_write_with_open_positive_rejected`, `attack_i13_exercise_unsold_vault_rejected`, `attack_i13_exercise_exceeding_open_rejected` | `Exercise against unsold Vault A (open=0)` + Scenario 3/4 |
 | I14 | Full rounded-up premium before option mint | `Buy` delta + `premium_due` + M1–M2 | `attack_i14_buy_short_premium_by_1_rejected`, `prop_p3_buy_premium_and_open_accounting` | `Buy underpays premium by 1 lovelace` |
-| I15 | Independent quote deadline enforced | W12, `Buy` `min(offer_until, expiry)`, `Amend` | `attack_w12_quote_window_exceeded_rejected`, `attack_i15_buy_after_quote_deadline_while_series_live_rejected` | Verified on-chain & SDK `QUOTE_EXPIRED` |
-| I16 | Verified vested grant delivery | W11 pinned `vesting_hash`, `VestingDatum`, exact bundle | `attack_w11_grant_disabled_when_vesting_none`, `attack_w11_grant_wrong_vesting_script_rejected`, `attack_w11_grant_buffer_too_short_rejected`, `attack_w11_grant_early_recovery_rejected` | Verified in `integration.test.ts` (Scenario 6: tPROJ grant + library claim + exercise) |
+| I15 | Independent quote deadline enforced | W12, `Buy` `min(offer_until, expiry)`, `Amend` | `attack_w12_quote_window_exceeded_rejected`, `attack_i15_buy_after_quote_deadline_while_series_live_rejected` | `Buy after offer_until while series is live` + Scenario 8 |
+| I16 | Verified vested grant delivery | W11 pinned `vesting_hash`, `VestingDatum`, exact bundle | `attack_w11_grant_disabled_when_vesting_none`, `attack_w11_grant_wrong_vesting_script_rejected`, `attack_w11_grant_buffer_too_short_rejected`, `attack_w11_grant_early_recovery_rejected` | `WriteGrant diverts options away from vesting script` + Scenario 6 |
+| I17 | User transaction accounting & confirmation integrity | SDK `bigint` math, pre-build validation, `TxIntent`, `getTxStatus` | `selo.test.ts` (bounds, auth, status 404 vs network) | Verified across `integration.test.ts` & Preprod evidence |
+| I18 | Honest market activity & capacity reporting | `summarizeSeries`, `bestAsksByCurrency`, explicit `offered` vs `open` | `selo.test.ts` (`bestAsksByCurrency`, `summarizeSeries`) | Verified on live Preprod `state` |
 
 ## 3. Known Limits & Residual Risks
 
@@ -46,15 +49,17 @@ Recorded from `just attack` against an ephemeral Yaci DevKit Cardano node (`card
 
 | Invariant | Attack | Outcome | Observed Validator Rejection |
 | --- | --- | --- | --- |
-| I13 | Exercise against unsold Vault A (`open=0`) | REJECTED | `spend: script evaluation failed: Spend[1] failed` |
+| I13 | Exercise against unsold Vault A (`open=0`) | REJECTED | `spend: script evaluation failed: Spend[2] failed` |
 | I2 | `Issue` mint without vault spend | REJECTED | `mint: script evaluation failed: Mint[0] failed` |
-| I2 | Positive mint beside writer `Collect` spend | REJECTED | `spend: script evaluation failed: Spend[1] failed` |
-| I14 | `Buy` underpays premium by 1 lovelace | REJECTED | `spend: script evaluation failed: Spend[0] failed` |
+| I2 | Positive mint beside writer `Collect` spend | REJECTED | `spend: script evaluation failed: Spend[0] failed` |
+| I14 | `Buy` underpays premium by 1 lovelace | REJECTED | `spend: script evaluation failed: Spend[1] failed` |
 | I4 | `Exercise` underpays strike by 1 unit | REJECTED | `spend: script evaluation failed: Spend[1] failed` |
 | I7 | Stranger attempts `Collect` on writerB vault | REJECTED | `spend: script evaluation failed: Spend[0] failed` |
 | I6 | Early `Reclaim` before expiry with `open=20` | REJECTED | `spend: script evaluation failed: Spend[0] failed` |
-| I1 | `Collect` drains 1 lovelace below floor | REJECTED | `spend: script evaluation failed: Spend[1] failed` |
+| I1 | `Collect` drains 1 lovelace below floor | REJECTED | `spend: script evaluation failed: Spend[0] failed` |
 | I3 | Two vault spends in one tx (S0 violation) | REJECTED | `spend: script evaluation failed: Spend[1] failed` |
-| I8 | `Buy` changes vault stake credential | REJECTED | `spend: script evaluation failed: Spend[0] failed` |
+| I8 | `Buy` changes vault stake credential | REJECTED | `spend: script evaluation failed: Spend[1] failed` |
+| I15 | `Buy` after `offer_until` while series is live | REJECTED | `spend: script evaluation failed: Spend[1] failed` |
+| I16 | `WriteGrant` diverts options away from vesting script | REJECTED | `mint: script evaluation failed: Mint[0] failed` |
 
-**Result:** `10/10` devnet attacks rejected at Plutus V3 script evaluation.
+**Result:** `12/12` devnet attacks rejected at Plutus V3 script evaluation.

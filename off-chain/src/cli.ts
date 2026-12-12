@@ -340,6 +340,9 @@ async function cmdWrite(args: string[]): Promise<void> {
       "usage: write <call|put> <lots> <strikeNum> <strikeDen> <premiumPerLot> [expiryOffsetSec=3600] [offerSec=3600]",
     );
   }
+  if (kind !== "call" && kind !== "put") {
+    throw new Error(`Invalid option kind "${kind}" (expected "call" or "put")`);
+  }
   const { client, provider, wallet, manifest } = await connectManifest();
   const now = client.alignSlotStart(await chainTime(provider));
   const expiryMs = BigInt(
@@ -527,7 +530,12 @@ async function cmdSeedPreprod(args: string[]): Promise<void> {
   console.log(`Standing series recorded in ${path}.`);
 }
 
-async function cmdRenewQuotes(): Promise<void> {
+async function cmdRenewQuotes(hoursArg?: string): Promise<void> {
+  const hours = hoursArg ? Number(hoursArg) : 23;
+  if (!Number.isFinite(hours) || hours <= 0 || hours > 24) {
+    throw new Error("usage: renew-quotes [hours=23] (must be between 1 and 24)");
+  }
+  const renewWindowMs = Math.min(Math.floor(hours * 3_600_000), TWENTY_THREE_HOURS_MS + 3_000_000);
   const { client, provider, wallet, manifest } = await connectManifest();
   const address = await wallet.getChangeAddress();
   const { pubKeyHash, stakeCredentialHash } = deserializeAddress(address);
@@ -550,7 +558,7 @@ async function cmdRenewQuotes(): Promise<void> {
       continue;
     }
     const now = client.alignSlotStart(await chainTime(provider));
-    const maxUntil = BigInt(client.alignSlotStart(now + TWENTY_THREE_HOURS_MS));
+    const maxUntil = BigInt(client.alignSlotStart(now + renewWindowMs));
     const nextUntil =
       maxUntil < quote.series.expiryMs ? maxUntil : quote.series.expiryMs;
     if (nextUntil <= BigInt(now + 120_000)) continue;
@@ -707,7 +715,7 @@ async function main(): Promise<void> {
       await cmdSeedPreprod(args);
       break;
     case "renew-quotes":
-      await cmdRenewQuotes();
+      await cmdRenewQuotes(args[0]);
       break;
     case "buy":
       if (args.length < 2) throw new Error("usage: buy <txHash#ix> <lots>");

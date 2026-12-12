@@ -1,14 +1,20 @@
-import { serializeData, type UTxO } from "@meshsdk/core";
+import { type IFetcher, serializeData, type UTxO } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import {
   ADA_ASSET,
+  amendParts,
   applyVaultScript,
   beaconTokenName,
+  bestAsksByCurrency,
+  comparePremiumPerLot,
   decodeVaultDatum,
   DEFAULT_MAX_OFFER_WINDOW_MS,
+  faucetParts,
   getFaucetScript,
+  getTxStatus,
   hasBundledBlueprint,
+  MAX_DURATION_CAP_MS,
   optionTokenName,
   parseAuthenticVault,
   pinnedVestingHash,
@@ -18,10 +24,14 @@ import {
   reduceFraction,
   seriesHash,
   strikeDue,
+  summarizeSeries,
   validateSeloParams,
   validateTerms,
   vaultDatumToData,
   vaultIdFromSeed,
+  voluntaryBurnParts,
+  writeGrantParts,
+  type Quote,
   type SeriesTerms,
   type VaultDatum,
 } from "../index.js";
@@ -195,5 +205,212 @@ describe("Selo blueprint derivation & discovery authentication", () => {
       },
     };
     expect(parseAuthenticVault(underfunded, applied.policyId)).toBeNull();
+
+    // Reject foreign junk token (I9)
+    const withJunk: UTxO = {
+      ...validUtxo,
+      output: {
+        ...validUtxo.output,
+        amount: [
+          ...validUtxo.output.amount,
+          { unit: "ff".repeat(28) + "4a554e4b", quantity: "1" },
+        ],
+      },
+    };
+    expect(parseAuthenticVault(withJunk, applied.policyId)).toBeNull();
+
+    // Reject vault carrying a reference script (W4/S3)
+    const withScriptRef: UTxO = {
+      ...validUtxo,
+      output: { ...validUtxo.output, scriptRef: "deadbeef" },
+    };
+    expect(parseAuthenticVault(withScriptRef, applied.policyId)).toBeNull();
+  });
+
+  it.runIf(bundled)("enforces builder input bounds, grant refusals, best-ask sorting and tx status", async () => {
+    const applied = applyVaultScript(
+      {
+        settingsPolicy: "11".repeat(28),
+        settingsTokenName: "73657474696e6773",
+        vestingHash: pinnedVestingHash(),
+        maxOfferWindowMs: DEFAULT_MAX_OFFER_WINDOW_MS,
+        minGrantBufferMs: PREPROD_MIN_GRANT_BUFFER_MS,
+      },
+      0,
+    );
+    const faucet = getFaucetScript();
+
+    // Invalid feeAddress & over-cap maxDuration rejected by validateSeloParams
+    expect(() =>
+      validateSeloParams({
+        paused: false,
+        feeBps: 5n,
+        feeAddress: "not-a-bech32-address",
+        minDurationMs: 1000n,
+        maxDurationMs: 2000n,
+        minDepositLovelace: 2_000_000n,
+      }),
+    ).toThrow(/feeAddress/);
+    expect(() =>
+      validateSeloParams({
+        paused: false,
+        feeBps: 5n,
+        feeAddress: "addr_test1vqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqd9tg5t",
+        minDurationMs: 1000n,
+        maxDurationMs: MAX_DURATION_CAP_MS + 1n,
+        minDepositLovelace: 2_000_000n,
+      }),
+    ).toThrow(/immutable cap/);
+
+    // Faucet cap & voluntary burn prefix guards
+    expect(() =>
+      faucetParts({ faucetScript: faucet, token: "tUSDM", amount: 1_000_000_001n }),
+    ).toThrow(/Faucet amount/);
+    expect(() =>
+      faucetParts({ faucetScript: faucet, token: "tUSDM", amount: 0n }),
+    ).toThrow(/Faucet amount/);
+    expect(() =>
+      voluntaryBurnParts({
+        vaultScript: applied,
+        optionTokenName: beaconTokenName(seriesHash(PARITY_TERMS)),
+        lots: 1n,
+      }),
+    ).toThrow(/0x01/);
+
+    // Grant disabled or buffer violated rejected before build
+    const disabledVault = applyVaultScript(
+      {
+        settingsPolicy: "11".repeat(28),
+        settingsTokenName: "73657474696e6773",
+        vestingHash: null,
+        maxOfferWindowMs: DEFAULT_MAX_OFFER_WINDOW_MS,
+        minGrantBufferMs: PREPROD_MIN_GRANT_BUFFER_MS,
+      },
+      0,
+    );
+    const dummyUtxo: UTxO = {
+      input: { txHash: "aa".repeat(32), outputIndex: 0 },
+      output: { address: applied.enterpriseAddress, amount: [{ unit: "lovelace", quantity: "5000000" }] },
+    };
+    const validParams = {
+      paused: false,
+      feeBps: 5n,
+      feeAddress: "addr_test1vqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqd9tg5t",
+      minDurationMs: 600_000n,
+      maxDurationMs: MAX_DURATION_CAP_MS,
+      minDepositLovelace: 2_500_000n,
+    };
+    expect(() =>
+      writeGrantParts({
+        vaultScript: disabledVault,
+        settingsUtxo: dummyUtxo,
+        settingsParams: validParams,
+        seedUtxo: dummyUtxo,
+        terms: PARITY_TERMS,
+        lots: 5n,
+        beneficiary: { kind: "key", hash: "02".repeat(28) },
+        schedule: {
+          startTimeMs: 1_799_000_000_000n,
+          endTimeMs: 1_799_100_000_000n,
+          recoveryTimeMs: 1_800_001_000_000n,
+        },
+        depositLovelace: 2_500_000n,
+        writer: { kind: "key", hash: "01".repeat(28) },
+        validFromMs: 1_798_900_000_000,
+        validUntilMs: 1_798_960_000_000,
+      }),
+    ).toThrow(/disabled/);
+
+    // Amend rejects over-window offer_until
+    const sh = seriesHash(PARITY_TERMS);
+    const datum: VaultDatum = {
+      terms: PARITY_TERMS,
+      writer: { kind: "key", hash: "01".repeat(28) },
+      vaultId: "99".repeat(32),
+      open: 0n,
+      offered: 10n,
+      premiumAsset: ADA_ASSET,
+      premiumNum: 20_000n,
+      premiumDen: 1n,
+      offerUntilMs: 1_799_000_000_000n,
+      deposit: 2_500_000n,
+    };
+    expect(() =>
+      amendParts({
+        vaultScript: applied,
+        vaultUtxo: dummyUtxo,
+        datum,
+        offered: 10n,
+        premiumNum: 20_000n,
+        premiumDen: 1n,
+        offerUntilMs: 1_799_900_000_000n,
+        validFromMs: 1_799_000_000_000,
+        validUntilMs: 1_799_060_000_000,
+      }),
+    ).toThrow(/maxOfferWindowMs/);
+
+    // Best-ask sorting separates currencies and uses exact BigInt fractions
+    const baseQuote: Quote = {
+      vault: { txHash: "01".repeat(32), outputIndex: 0 },
+      address: applied.enterpriseAddress,
+      series: PARITY_TERMS,
+      seriesHash: sh,
+      beaconTokenName: beaconTokenName(sh),
+      optionTokenName: optionTokenName(sh),
+      datum,
+      offered: 10n,
+      open: 0n,
+      premiumAsset: ADA_ASSET,
+      premiumNum: 3n,
+      premiumDen: 2n, // 1.5
+      offerUntilMs: 1_799_500_000_000n,
+      collateralBalance: 10_000_000n,
+      strikeBalance: 0n,
+      lovelaceBalance: 12_500_000n,
+    };
+    const cheaperAda: Quote = {
+      ...baseQuote,
+      vault: { txHash: "02".repeat(32), outputIndex: 0 },
+      premiumNum: 4n,
+      premiumDen: 3n, // 1.333...
+    };
+    const tusdmQuote: Quote = {
+      ...baseQuote,
+      vault: { txHash: "03".repeat(32), outputIndex: 0 },
+      premiumAsset: TUSDM_ASSET,
+      premiumNum: 100n,
+      premiumDen: 1n,
+    };
+    expect(comparePremiumPerLot(cheaperAda, baseQuote)).toBe(-1);
+    const best = bestAsksByCurrency([baseQuote, cheaperAda, tusdmQuote]);
+    expect(best.get("lovelace")?.vault.txHash).toBe("02".repeat(32));
+    expect(best.get(TUSDM_ASSET.policyId + TUSDM_ASSET.assetNameHex)?.vault.txHash).toBe(
+      "03".repeat(32),
+    );
+    const summaries = summarizeSeries(
+      [
+        { utxo: dummyUtxo, quote: baseQuote },
+        { utxo: dummyUtxo, quote: cheaperAda },
+      ],
+      applied.policyId,
+      1_799_000_000_000n,
+    );
+    expect(summaries[0]?.liveOffers[0]?.vault.txHash).toBe("02".repeat(32));
+
+    // getTxStatus distinguishes 404 (pending) from network errors (unknown)
+    const mock404 = {
+      fetchUTxOs: async () => {
+        const err = new Error("Request failed with status code 404");
+        (err as { status?: number }).status = 404;
+        throw err;
+      },
+    } as unknown as IFetcher;
+    const mock503 = {
+      fetchUTxOs: async () => {
+        throw new Error("ECONNREFUSED");
+      },
+    } as unknown as IFetcher;
+    expect(await getTxStatus(mock404, "aa".repeat(32))).toBe("pending");
+    expect(await getTxStatus(mock503, "aa".repeat(32))).toBe("unknown");
   });
 });

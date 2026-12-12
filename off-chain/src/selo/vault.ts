@@ -25,7 +25,6 @@ import {
 } from "@contracts-library/meshjs";
 
 import {
-  decodeVaultDatum,
   mintRedeemerBurn,
   mintRedeemerIssue,
   mintRedeemerWrite,
@@ -45,11 +44,13 @@ import {
   type Blueprint,
   getFaucetScript,
 } from "./scripts.js";
+import { parseAuthenticVault } from "./discovery.js";
 import {
   assetsEqual,
   assetToUnit,
   beaconTokenName,
   isAda,
+  OPTION_PREFIX,
   optionTokenName,
   premiumDue,
   protocolFee,
@@ -63,6 +64,9 @@ import {
   type Asset,
   type Credential,
   type GrantSchedule,
+  MAX_DURATION_CAP_MS,
+  MAX_FRACTION_CAP,
+  MAX_LOTS_CAP,
   NO_FEE_IX,
   type OutRef,
   SeloError,
@@ -88,6 +92,7 @@ const RECIPIENT_LABEL = "selo_recipient";
 export const DEFAULT_TX_WINDOW_MS = 60_000;
 export const DEFAULT_MIN_UTXO_ADA = 2_000_000n;
 export const DEFAULT_ADA_FEE_MIN_UTXO = 1_500_000n;
+export const MAX_FAUCET_MINT = 1_000_000_000n;
 
 function scriptInput(
   script: PlutusScript,
@@ -159,13 +164,29 @@ function requireValidSettings(
     params.feeBps < 0n ||
     params.minDepositLovelace < 0n ||
     params.minDurationMs <= 0n ||
-    params.maxDurationMs < params.minDurationMs
+    params.maxDurationMs < params.minDurationMs ||
+    params.maxDurationMs > MAX_DURATION_CAP_MS
   ) {
     throw new SeloError(
       "SETTINGS_UNAVAILABLE",
       "Protocol Settings contain invalid parameters.",
     );
   }
+}
+
+function buildFeeOutputValue(
+  collateral: Asset,
+  fee: bigint,
+  feeSupportLovelace?: bigint,
+): Record<string, bigint> {
+  if (isAda(collateral)) {
+    const adaFloor = feeSupportLovelace ?? DEFAULT_ADA_FEE_MIN_UTXO;
+    return { lovelace: fee > adaFloor ? fee : adaFloor };
+  }
+  return {
+    lovelace: feeSupportLovelace ?? DEFAULT_MIN_UTXO_ADA,
+    [assetToUnit(collateral)]: fee,
+  };
 }
 
 // =============================================================================
@@ -199,18 +220,54 @@ export function writeParts(p: WritePartsParams): {
   datum: VaultDatum;
   fee: bigint;
   vaultAddress: string;
+  vaultValue: Record<string, bigint>;
+  feeValue?: Record<string, bigint>;
   beaconName: string;
 } {
   validateTerms(p.terms, p.vaultScript.policyId);
-  if (p.lots <= 0n) throw new SeloError("INVALID_PARAMS", "lots must be > 0");
-  if (p.premiumNum <= 0n || p.premiumDen <= 0n) {
-    throw new SeloError("INVALID_PARAMS", "premium fraction must be positive");
+  if (p.lots <= 0n || p.lots > MAX_LOTS_CAP) {
+    throw new SeloError("INVALID_PARAMS", `lots must be within 1..${MAX_LOTS_CAP}`);
+  }
+  if (
+    p.premiumNum <= 0n ||
+    p.premiumNum > MAX_FRACTION_CAP ||
+    p.premiumDen <= 0n ||
+    p.premiumDen > MAX_FRACTION_CAP
+  ) {
+    throw new SeloError("INVALID_PARAMS", "premium fraction out of bounds");
   }
   if (
     !assetsEqual(p.premiumAsset, p.terms.collateral) &&
     !assetsEqual(p.premiumAsset, p.terms.strike)
   ) {
     throw new SeloError("INVALID_PARAMS", "premiumAsset must equal collateral or strike");
+  }
+  if (p.depositLovelace < p.settingsParams.minDepositLovelace) {
+    throw new SeloError(
+      "INVALID_PARAMS",
+      `depositLovelace (${p.depositLovelace}) is below protocol minDeposit (${p.settingsParams.minDepositLovelace})`,
+    );
+  }
+  if (!(p.validFromMs < p.validUntilMs)) {
+    throw new SeloError("INVALID_PARAMS", "validFromMs must be strictly less than validUntilMs");
+  }
+  if (BigInt(p.validUntilMs) + p.settingsParams.minDurationMs > p.terms.expiryMs) {
+    throw new SeloError("INVALID_PARAMS", "Series expiry is shorter than protocol minDuration");
+  }
+  if (p.terms.expiryMs > BigInt(p.validFromMs) + p.settingsParams.maxDurationMs) {
+    throw new SeloError("INVALID_PARAMS", "Series expiry exceeds protocol maxDuration");
+  }
+  if (p.offerUntilMs % 1000n !== 0n) {
+    throw new SeloError("INVALID_PARAMS", "offerUntilMs must be aligned to a whole second");
+  }
+  if (p.offerUntilMs <= BigInt(p.validUntilMs)) {
+    throw new SeloError("QUOTE_EXPIRED", "offerUntilMs must be strictly after transaction validity upper bound");
+  }
+  if (p.offerUntilMs > p.terms.expiryMs) {
+    throw new SeloError("INVALID_PARAMS", "offerUntilMs cannot exceed series expiry");
+  }
+  if (p.offerUntilMs > BigInt(p.validFromMs) + p.vaultScript.params.maxOfferWindowMs) {
+    throw new SeloError("INVALID_PARAMS", "offerUntilMs exceeds deployment maxOfferWindowMs");
   }
 
   const sh = seriesHash(p.terms);
@@ -267,26 +324,21 @@ export function writeParts(p: WritePartsParams): {
     }),
   ];
 
+  let feeValue: Record<string, bigint> | undefined;
   if (fee > 0n) {
-    const adaFloor = p.feeSupportLovelace ?? DEFAULT_ADA_FEE_MIN_UTXO;
-    const feeVal: Record<string, bigint> = isAda(p.terms.collateral)
-      ? { lovelace: fee > adaFloor ? fee : adaFloor }
-      : {
-          lovelace: p.feeSupportLovelace ?? DEFAULT_MIN_UTXO_ADA,
-          [assetToUnit(p.terms.collateral)]: fee,
-        };
+    feeValue = buildFeeOutputValue(p.terms.collateral, fee, p.feeSupportLovelace);
     parts.push(
       output({
         label: FEE_LABEL,
         address: p.settingsParams.feeAddress,
-        value: feeVal,
+        value: feeValue,
         datum: { type: "inline", data: vaultId },
       }),
     );
   }
 
   parts.push(validity({ from: p.validFromMs, until: p.validUntilMs }));
-  return { parts, datum, fee, vaultAddress, beaconName };
+  return { parts, datum, fee, vaultAddress, vaultValue, feeValue, beaconName };
 }
 
 export type WriteGrantPartsParams = {
@@ -315,6 +367,8 @@ export function writeGrantParts(p: WriteGrantPartsParams): {
   datum: VaultDatum;
   fee: bigint;
   vaultAddress: string;
+  vaultValue: Record<string, bigint>;
+  feeValue?: Record<string, bigint>;
   vestingAddress: string;
   beaconName: string;
   optionName: string;
@@ -323,7 +377,24 @@ export function writeGrantParts(p: WriteGrantPartsParams): {
     throw new SeloError("INVALID_PARAMS", "WriteGrant is disabled on this deployment.");
   }
   validateTerms(p.terms, p.vaultScript.policyId);
-  if (p.lots <= 0n) throw new SeloError("INVALID_PARAMS", "lots must be > 0");
+  if (p.lots <= 0n || p.lots > MAX_LOTS_CAP) {
+    throw new SeloError("INVALID_PARAMS", `lots must be within 1..${MAX_LOTS_CAP}`);
+  }
+  if (p.depositLovelace < p.settingsParams.minDepositLovelace) {
+    throw new SeloError(
+      "INVALID_PARAMS",
+      `depositLovelace (${p.depositLovelace}) is below protocol minDeposit (${p.settingsParams.minDepositLovelace})`,
+    );
+  }
+  if (!(p.validFromMs < p.validUntilMs)) {
+    throw new SeloError("INVALID_PARAMS", "validFromMs must be strictly less than validUntilMs");
+  }
+  if (BigInt(p.validUntilMs) + p.settingsParams.minDurationMs > p.terms.expiryMs) {
+    throw new SeloError("INVALID_PARAMS", "Series expiry is shorter than protocol minDuration");
+  }
+  if (p.terms.expiryMs > BigInt(p.validFromMs) + p.settingsParams.maxDurationMs) {
+    throw new SeloError("INVALID_PARAMS", "Series expiry exceeds protocol maxDuration");
+  }
 
   const { startTimeMs, endTimeMs, recoveryTimeMs } = p.schedule;
   if (!(BigInt(p.validUntilMs) <= startTimeMs && startTimeMs < endTimeMs && endTimeMs < recoveryTimeMs)) {
@@ -367,6 +438,10 @@ export function writeGrantParts(p: WriteGrantPartsParams): {
   };
 
   const fee = protocolFee(p.lots, p.terms.lot, p.settingsParams.feeBps);
+  const feeValue =
+    fee > 0n
+      ? buildFeeOutputValue(p.terms.collateral, fee, p.feeSupportLovelace)
+      : undefined;
   const netId = p.networkId ?? 0;
   const vaultAddress = p.vaultScript.addressWithStake(p.stakeCredentialHash, netId);
   const vestingAddress = vestingScriptAddress(netId);
@@ -432,22 +507,12 @@ export function writeGrantParts(p: WriteGrantPartsParams): {
       value: vaultValue,
       datum: { type: "inline", data: vaultDatumToData(datum) },
     }),
-    ...(fee > 0n
+    ...(feeValue
       ? [
           output({
             label: FEE_LABEL,
             address: p.settingsParams.feeAddress,
-            value: isAda(p.terms.collateral)
-              ? {
-                  lovelace:
-                    fee > (p.feeSupportLovelace ?? DEFAULT_ADA_FEE_MIN_UTXO)
-                      ? fee
-                      : (p.feeSupportLovelace ?? DEFAULT_ADA_FEE_MIN_UTXO),
-                }
-              : {
-                  lovelace: p.feeSupportLovelace ?? DEFAULT_MIN_UTXO_ADA,
-                  [assetToUnit(p.terms.collateral)]: fee,
-                },
+            value: feeValue,
             datum: { type: "inline", data: vaultId },
           }),
         ]
@@ -456,7 +521,17 @@ export function writeGrantParts(p: WriteGrantPartsParams): {
     validity({ from: p.validFromMs, until: p.validUntilMs }),
   ];
 
-  return { parts, datum, fee, vaultAddress, vestingAddress, beaconName, optionName };
+  return {
+    parts,
+    datum,
+    fee,
+    vaultAddress,
+    vaultValue,
+    feeValue,
+    vestingAddress,
+    beaconName,
+    optionName,
+  };
 }
 
 export type BuyPartsParams = {
@@ -578,7 +653,7 @@ export function exerciseParts(p: ExercisePartsParams): {
   addToMap(nextVal, assetToUnit(p.datum.terms.strike), strikeAmt);
 
   const recipientVal: Record<string, bigint> = isAda(p.datum.terms.collateral)
-    ? { lovelace: collReleased }
+    ? { lovelace: collReleased > 1_000_000n ? collReleased : 1_000_000n }
     : {
         lovelace: p.recipientSupportLovelace ?? DEFAULT_MIN_UTXO_ADA,
         [assetToUnit(p.datum.terms.collateral)]: collReleased,
@@ -628,7 +703,7 @@ export function closeParts(p: {
   datum: VaultDatum;
   lots: bigint;
   writerAuthorizer?: ScriptAuthorizer;
-}): { parts: PartEntry[]; nextDatum: VaultDatum } {
+}): { parts: PartEntry[]; nextDatum: VaultDatum; continuationValue: Record<string, bigint> } {
   if (p.lots <= 0n || p.lots > p.datum.open) {
     throw new SeloError(
       "INVALID_PARAMS",
@@ -664,7 +739,7 @@ export function closeParts(p: {
       datum: { type: "inline", data: vaultDatumToData(nextDatum) },
     }),
   ];
-  return { parts, nextDatum };
+  return { parts, nextDatum, continuationValue: floorVal };
 }
 
 export function collectParts(p: {
@@ -673,7 +748,7 @@ export function collectParts(p: {
   vaultUtxo: UTxO;
   datum: VaultDatum;
   writerAuthorizer?: ScriptAuthorizer;
-}): { parts: PartEntry[] } {
+}): { parts: PartEntry[]; continuationValue: Record<string, bigint> } {
   const sh = seriesHash(p.datum.terms);
   const beaconName = beaconTokenName(sh);
   const floorVal = balanceMapToRecord(
@@ -695,7 +770,7 @@ export function collectParts(p: {
       datum: { type: "inline", data: vaultDatumToData(p.datum) },
     }),
   ];
-  return { parts };
+  return { parts, continuationValue: floorVal };
 }
 
 export function amendParts(p: {
@@ -710,13 +785,45 @@ export function amendParts(p: {
   validFromMs?: number;
   validUntilMs?: number;
   writerAuthorizer?: ScriptAuthorizer;
-}): { parts: PartEntry[]; nextDatum: VaultDatum } {
+}): { parts: PartEntry[]; nextDatum: VaultDatum; continuationValue: Record<string, bigint> } {
   if (p.offered < 0n || p.offered > p.datum.offered) {
     throw new SeloError(
       "INVALID_PARAMS",
       `Amended offered (${p.offered}) must be within 0..${p.datum.offered}`,
     );
   }
+  if (p.premiumDen <= 0n || p.premiumDen > MAX_FRACTION_CAP) {
+    throw new SeloError("INVALID_PARAMS", "premiumDen out of bounds");
+  }
+  if (p.offered > 0n) {
+    if (p.premiumNum <= 0n || p.premiumNum > MAX_FRACTION_CAP) {
+      throw new SeloError("INVALID_PARAMS", "premiumNum must be positive when offered > 0");
+    }
+    if (p.validFromMs === undefined || p.validUntilMs === undefined) {
+      throw new SeloError(
+        "INVALID_PARAMS",
+        "validFromMs and validUntilMs are required when amended offered > 0",
+      );
+    }
+    if (!(p.validFromMs < p.validUntilMs)) {
+      throw new SeloError("INVALID_PARAMS", "validFromMs must be strictly less than validUntilMs");
+    }
+    if (p.offerUntilMs % 1000n !== 0n) {
+      throw new SeloError("INVALID_PARAMS", "offerUntilMs must be aligned to a whole second");
+    }
+    if (p.offerUntilMs <= BigInt(p.validUntilMs)) {
+      throw new SeloError("QUOTE_EXPIRED", "offerUntilMs must be strictly after transaction validity upper bound");
+    }
+    if (p.offerUntilMs > p.datum.terms.expiryMs) {
+      throw new SeloError("INVALID_PARAMS", "offerUntilMs cannot exceed series expiry");
+    }
+    if (p.offerUntilMs > BigInt(p.validFromMs) + p.vaultScript.params.maxOfferWindowMs) {
+      throw new SeloError("INVALID_PARAMS", "offerUntilMs exceeds deployment maxOfferWindowMs");
+    }
+  } else if (p.premiumNum < 0n || p.premiumNum > MAX_FRACTION_CAP) {
+    throw new SeloError("INVALID_PARAMS", "premiumNum out of bounds");
+  }
+
   const sh = seriesHash(p.datum.terms);
   const beaconName = beaconTokenName(sh);
   const nextDatum: VaultDatum = {
@@ -755,15 +862,9 @@ export function amendParts(p: {
     }),
   ];
   if (nextDatum.offered > 0n) {
-    if (p.validFromMs === undefined || p.validUntilMs === undefined) {
-      throw new SeloError(
-        "INVALID_PARAMS",
-        "validFromMs and validUntilMs are required when amended offered > 0",
-      );
-    }
-    parts.push(validity({ from: p.validFromMs, until: p.validUntilMs }));
+    parts.push(validity({ from: p.validFromMs!, until: p.validUntilMs! }));
   }
-  return { parts, nextDatum };
+  return { parts, nextDatum, continuationValue: floorVal };
 }
 
 export function reclaimParts(p: {
@@ -812,6 +913,16 @@ export function voluntaryBurnParts(p: {
   lots: bigint;
 }): PartEntry[] {
   if (p.lots <= 0n) throw new SeloError("INVALID_PARAMS", "Burn lots must be > 0");
+  if (
+    p.optionTokenName.length !== 58 ||
+    !p.optionTokenName.startsWith(OPTION_PREFIX) ||
+    !/^[0-9a-f]{58}$/i.test(p.optionTokenName)
+  ) {
+    throw new SeloError(
+      "INVALID_PARAMS",
+      "optionTokenName must be a canonical 29-byte 0x01-prefixed option token name",
+    );
+  }
   return [
     mint.plutus({
       script: scriptInput(p.vaultScript.script, p.refUtxo),
@@ -829,6 +940,12 @@ export function faucetParts(p: {
   amount: bigint;
   recipientAddress?: string;
 }): PartEntry[] {
+  if (p.amount === 0n || p.amount > MAX_FAUCET_MINT) {
+    throw new SeloError(
+      "INVALID_PARAMS",
+      `Faucet amount must be non-zero and <= ${MAX_FAUCET_MINT} base units`,
+    );
+  }
   const tokenName =
     p.token === "tUSDM"
       ? p.faucetScript.tusdmTokenName
@@ -973,6 +1090,17 @@ export class SeloClient {
     };
   }
 
+  private requireAuthenticVault(vaultUtxo: UTxO): VaultDatum {
+    const quote = parseAuthenticVault(vaultUtxo, this.vaultScript.policyId);
+    if (!quote) {
+      throw new SeloError(
+        "STALE_INPUT",
+        "Vault UTxO is missing, malformed, or does not belong to this Selo deployment.",
+      );
+    }
+    return quote.datum;
+  }
+
   async buildWrite(input: {
     terms: SeriesTerms;
     lots: bigint;
@@ -994,7 +1122,7 @@ export class SeloClient {
     const validUntilMs = this.alignSlotStart(now + txWin);
     const deposit = input.depositLovelace ?? params.minDepositLovelace;
 
-    const { parts, fee, vaultAddress, beaconName } = writeParts({
+    const { parts, fee, vaultAddress, vaultValue, feeValue, beaconName } = writeParts({
       vaultScript: this.vaultScript,
       refUtxo: this.vaultRefUtxo,
       settingsUtxo,
@@ -1017,14 +1145,30 @@ export class SeloClient {
     const built = await this.builder.build(parts, { payer: this.wallet });
     const warnings: string[] = [];
     const totalColl = input.lots * input.terms.lot;
-    if (isAda(input.terms.collateral) && fee > 0n) {
-      const effectiveFee = fee < 1_000_000n ? 1_000_000n : fee;
-      if (effectiveFee * 100n > totalColl) {
+    let feeSupportAda = 0n;
+    if (fee > 0n && feeValue) {
+      if (isAda(input.terms.collateral)) {
+        const effectiveFee = feeValue.lovelace ?? fee;
+        if (effectiveFee > fee) feeSupportAda = effectiveFee - fee;
+        if (effectiveFee * 100n > totalColl) {
+          warnings.push(
+            "Effective creation fee exceeds 1% of collateral due to Cardano minimum UTxO ADA.",
+          );
+        }
+      } else {
+        feeSupportAda = feeValue.lovelace ?? DEFAULT_MIN_UTXO_ADA;
         warnings.push(
-          "Effective creation fee exceeds 1% of collateral due to Cardano minimum UTxO ADA.",
+          `Non-ADA fee output includes ${feeSupportAda} lovelace minimum ADA support sent to the fee address.`,
         );
       }
     }
+
+    const outputs = [
+      { label: VAULT_LABEL, address: vaultAddress, value: vaultValue },
+      ...(feeValue
+        ? [{ label: FEE_LABEL, address: params.feeAddress, value: feeValue }]
+        : []),
+    ];
 
     return {
       built,
@@ -1034,17 +1178,11 @@ export class SeloClient {
         inputs: [seed.input],
         validityStartMs: BigInt(validFromMs),
         validityEndMs: BigInt(validUntilMs),
-        outputs: [
-          {
-            label: VAULT_LABEL,
-            address: vaultAddress,
-            value: { lovelace: deposit },
-          },
-        ],
+        outputs,
         mint: [{ unit: this.vaultScript.policyId + beaconName, quantity: 1n }],
         fee,
         feeAsset: input.terms.collateral,
-        supportAda: deposit,
+        supportAda: deposit + feeSupportAda,
         warnings,
       },
     };
@@ -1069,26 +1207,63 @@ export class SeloClient {
     const validUntilMs = this.alignSlotStart(now + txWin);
     const deposit = input.depositLovelace ?? params.minDepositLovelace;
 
-    const { parts, fee, vaultAddress, vestingAddress, beaconName, optionName } =
-      writeGrantParts({
-        vaultScript: this.vaultScript,
-        refUtxo: this.vaultRefUtxo,
-        settingsUtxo,
-        settingsParams: params,
-        seedUtxo: seed,
-        terms: input.terms,
-        lots: input.lots,
-        beneficiary: input.beneficiary,
-        schedule: input.schedule,
-        depositLovelace: deposit,
-        writer,
-        stakeCredentialHash: stakeHash,
-        networkId: this.networkId,
-        validFromMs,
-        validUntilMs,
-      });
+    const {
+      parts,
+      fee,
+      vaultAddress,
+      vaultValue,
+      feeValue,
+      vestingAddress,
+      beaconName,
+      optionName,
+    } = writeGrantParts({
+      vaultScript: this.vaultScript,
+      refUtxo: this.vaultRefUtxo,
+      settingsUtxo,
+      settingsParams: params,
+      seedUtxo: seed,
+      terms: input.terms,
+      lots: input.lots,
+      beneficiary: input.beneficiary,
+      schedule: input.schedule,
+      depositLovelace: deposit,
+      writer,
+      stakeCredentialHash: stakeHash,
+      networkId: this.networkId,
+      validFromMs,
+      validUntilMs,
+    });
 
     const built = await this.builder.build(parts, { payer: this.wallet });
+    const warnings: string[] = [];
+    let feeSupportAda = 0n;
+    if (fee > 0n && feeValue) {
+      if (isAda(input.terms.collateral)) {
+        const effectiveFee = feeValue.lovelace ?? fee;
+        if (effectiveFee > fee) feeSupportAda = effectiveFee - fee;
+      } else {
+        feeSupportAda = feeValue.lovelace ?? DEFAULT_MIN_UTXO_ADA;
+        warnings.push(
+          `Non-ADA fee output includes ${feeSupportAda} lovelace minimum ADA support sent to the fee address.`,
+        );
+      }
+    }
+
+    const outputs = [
+      { label: VAULT_LABEL, address: vaultAddress, value: vaultValue },
+      ...(feeValue
+        ? [{ label: FEE_LABEL, address: params.feeAddress, value: feeValue }]
+        : []),
+      {
+        label: GRANT_LABEL,
+        address: vestingAddress,
+        value: {
+          lovelace: DEFAULT_MIN_UTXO_ADA,
+          [this.vaultScript.policyId + optionName]: input.lots,
+        },
+      },
+    ];
+
     return {
       built,
       intent: {
@@ -1097,25 +1272,15 @@ export class SeloClient {
         inputs: [seed.input],
         validityStartMs: BigInt(validFromMs),
         validityEndMs: BigInt(validUntilMs),
-        outputs: [
-          { label: VAULT_LABEL, address: vaultAddress, value: { lovelace: deposit } },
-          {
-            label: GRANT_LABEL,
-            address: vestingAddress,
-            value: {
-              lovelace: DEFAULT_MIN_UTXO_ADA,
-              [this.vaultScript.policyId + optionName]: input.lots,
-            },
-          },
-        ],
+        outputs,
         mint: [
           { unit: this.vaultScript.policyId + beaconName, quantity: 1n },
           { unit: this.vaultScript.policyId + optionName, quantity: input.lots },
         ],
         fee,
         feeAsset: input.terms.collateral,
-        supportAda: deposit + DEFAULT_MIN_UTXO_ADA,
-        warnings: [],
+        supportAda: deposit + DEFAULT_MIN_UTXO_ADA + feeSupportAda,
+        warnings,
       },
     };
   }
@@ -1126,10 +1291,7 @@ export class SeloClient {
     recipientAddress?: string;
     txWindowMs?: number;
   }): Promise<BuiltIntentTx> {
-    if (!input.vaultUtxo.output.plutusData) {
-      throw new SeloError("STALE_INPUT", "Vault UTxO is missing an inline datum.");
-    }
-    const datum = decodeVaultDatum(input.vaultUtxo.output.plutusData);
+    const datum = this.requireAuthenticVault(input.vaultUtxo);
     const { utxo: settingsUtxo } = await this.loadLiveSettings();
 
     const now = this.alignSlotStart(await chainTime(this.provider));
@@ -1197,10 +1359,7 @@ export class SeloClient {
     recipientAddress?: string;
     txWindowMs?: number;
   }): Promise<BuiltIntentTx> {
-    if (!input.vaultUtxo.output.plutusData) {
-      throw new SeloError("STALE_INPUT", "Vault UTxO is missing an inline datum.");
-    }
-    const datum = decodeVaultDatum(input.vaultUtxo.output.plutusData);
+    const datum = this.requireAuthenticVault(input.vaultUtxo);
     const now = this.alignSlotStart(await chainTime(this.provider));
     if (BigInt(now) >= datum.terms.expiryMs) {
       throw new SeloError("SERIES_EXPIRED", "Option series has expired.");
@@ -1253,13 +1412,10 @@ export class SeloClient {
     vaultUtxo: UTxO;
     lots: bigint;
   }): Promise<BuiltIntentTx> {
-    if (!input.vaultUtxo.output.plutusData) {
-      throw new SeloError("STALE_INPUT", "Vault UTxO is missing an inline datum.");
-    }
-    const datum = decodeVaultDatum(input.vaultUtxo.output.plutusData);
+    const datum = this.requireAuthenticVault(input.vaultUtxo);
     const sh = seriesHash(datum.terms);
     const optUnit = this.vaultScript.policyId + optionTokenName(sh);
-    const { parts } = closeParts({
+    const { parts, continuationValue } = closeParts({
       vaultScript: this.vaultScript,
       refUtxo: this.vaultRefUtxo,
       vaultUtxo: input.vaultUtxo,
@@ -1273,7 +1429,13 @@ export class SeloClient {
         action: "close",
         network: networkLabel(this.network),
         inputs: [input.vaultUtxo.input],
-        outputs: [],
+        outputs: [
+          {
+            label: VAULT_LABEL,
+            address: input.vaultUtxo.output.address,
+            value: continuationValue,
+          },
+        ],
         mint: [{ unit: optUnit, quantity: -input.lots }],
         fee: 0n,
         feeAsset: ADA_ASSET,
@@ -1285,11 +1447,8 @@ export class SeloClient {
 
   /** Governance-independent exit: NEVER reads Settings. */
   async buildCollect(input: { vaultUtxo: UTxO }): Promise<BuiltIntentTx> {
-    if (!input.vaultUtxo.output.plutusData) {
-      throw new SeloError("STALE_INPUT", "Vault UTxO is missing an inline datum.");
-    }
-    const datum = decodeVaultDatum(input.vaultUtxo.output.plutusData);
-    const { parts } = collectParts({
+    const datum = this.requireAuthenticVault(input.vaultUtxo);
+    const { parts, continuationValue } = collectParts({
       vaultScript: this.vaultScript,
       refUtxo: this.vaultRefUtxo,
       vaultUtxo: input.vaultUtxo,
@@ -1302,7 +1461,13 @@ export class SeloClient {
         action: "collect",
         network: networkLabel(this.network),
         inputs: [input.vaultUtxo.input],
-        outputs: [],
+        outputs: [
+          {
+            label: VAULT_LABEL,
+            address: input.vaultUtxo.output.address,
+            value: continuationValue,
+          },
+        ],
         mint: [],
         fee: 0n,
         feeAsset: ADA_ASSET,
@@ -1321,10 +1486,7 @@ export class SeloClient {
     offerUntilMs: bigint;
     txWindowMs?: number;
   }): Promise<BuiltIntentTx> {
-    if (!input.vaultUtxo.output.plutusData) {
-      throw new SeloError("STALE_INPUT", "Vault UTxO is missing an inline datum.");
-    }
-    const datum = decodeVaultDatum(input.vaultUtxo.output.plutusData);
+    const datum = this.requireAuthenticVault(input.vaultUtxo);
     let validFromMs: number | undefined;
     let validUntilMs: number | undefined;
     if (input.offered > 0n) {
@@ -1333,7 +1495,7 @@ export class SeloClient {
       validUntilMs = this.alignSlotStart(now + (input.txWindowMs ?? DEFAULT_TX_WINDOW_MS));
     }
 
-    const { parts } = amendParts({
+    const { parts, continuationValue } = amendParts({
       vaultScript: this.vaultScript,
       refUtxo: this.vaultRefUtxo,
       vaultUtxo: input.vaultUtxo,
@@ -1354,7 +1516,13 @@ export class SeloClient {
         inputs: [input.vaultUtxo.input],
         validityStartMs: validFromMs !== undefined ? BigInt(validFromMs) : undefined,
         validityEndMs: validUntilMs !== undefined ? BigInt(validUntilMs) : undefined,
-        outputs: [],
+        outputs: [
+          {
+            label: VAULT_LABEL,
+            address: input.vaultUtxo.output.address,
+            value: continuationValue,
+          },
+        ],
         mint: [],
         fee: 0n,
         feeAsset: ADA_ASSET,
@@ -1366,16 +1534,19 @@ export class SeloClient {
 
   /** Governance-independent exit: NEVER reads Settings. */
   async buildReclaim(input: { vaultUtxo: UTxO }): Promise<BuiltIntentTx> {
-    if (!input.vaultUtxo.output.plutusData) {
-      throw new SeloError("STALE_INPUT", "Vault UTxO is missing an inline datum.");
-    }
-    const datum = decodeVaultDatum(input.vaultUtxo.output.plutusData);
+    const datum = this.requireAuthenticVault(input.vaultUtxo);
     const sh = seriesHash(datum.terms);
     const beaconUnit = this.vaultScript.policyId + beaconTokenName(sh);
 
     let validFromMs: number | undefined;
     if (datum.open > 0n) {
       const now = this.alignSlotStart(await chainTime(this.provider));
+      if (BigInt(now) <= datum.terms.expiryMs) {
+        throw new SeloError(
+          "INVALID_PARAMS",
+          "Cannot reclaim vault with open lots before series expiry.",
+        );
+      }
       const minAfterExpiry = this.alignSlotStart(Number(datum.terms.expiryMs) + 1_000);
       validFromMs = now > minAfterExpiry ? now : minAfterExpiry;
     }

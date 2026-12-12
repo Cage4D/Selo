@@ -60,7 +60,7 @@ export type EnvResult =
  * 3. `DEMETER_API_KEY` set -> Demeter Blockfrost RYO (`dmtr.host` or custom `DEMETER_URL`).
  */
 export function loadEnv(
-  envFiles = ["../.env", ".env.local", ".env"],
+  envFiles = [".env.local", ".env", "../.env"],
 ): EnvResult {
   for (const path of envFiles) {
     if (existsSync(path)) loadDotenv({ path, override: false });
