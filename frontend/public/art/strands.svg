@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" preserveAspectRatio="none" fill="none">
+  <defs>
+    <linearGradient id="glass" x1="0" x2="1" y1="0" y2=".1">
+      <stop stop-color="#e1e8fb"/><stop offset=".3" stop-color="#b3c1ed"/>
+      <stop offset=".55" stop-color="#98aada"/><stop offset=".66" stop-color="#ffddd1"/>
+      <stop offset=".72" stop-color="#d6f3ff"/><stop offset=".77" stop-color="#abbfff"/>
+      <stop offset=".81" stop-color="#fbcddd"/><stop offset=".88" stop-color="#f7fbff"/>
+      <stop offset="1" stop-color="#c7d5fb"/>
+    </linearGradient>
+    <filter id="blur" x="-10%" y="-50%" width="120%" height="200%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <g id="paths">
+      <path d="M-10 418H340C760 418 898 95 1250 -30"/>
+      <path d="M-10 418H600C930 418 980 570 1250 570"/>
+      <path d="M-10 418H610C940 418 979 225 1250 225"/>
+      <path d="M-10 418H140C667 418 685 780 1250 780"/>
+    </g>
+  </defs>
+  <use href="#paths" stroke="#808fb9" stroke-width="126"/>
+  <use href="#paths" stroke="#eef1ff" stroke-width="122"/>
+  <use href="#paths" stroke="#8392c3" stroke-width="113"/>
+  <use href="#paths" stroke="white" stroke-width="101"/>
+  <use href="#paths" stroke="url(#glass)" stroke-width="84" filter="url(#blur)"/>
+</svg>
