@@ -117,6 +117,8 @@ just -f off-chain/Justfile state            # list live markets and vault balanc
 just -f off-chain/Justfile renew-quotes 23  # extend the open offers by 23 hours
 ```
 
+The scheduled workflow `.github/workflows/renew-quotes.yml` runs `renew-quotes` every 8 hours for the wallet that wrote the standing offers, so the public market stays stocked. It reads the wallet and provider key from repository secrets.
+
 ## Security
 
 What the contracts are designed to enforce. They are not audited.
