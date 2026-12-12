@@ -70,6 +70,8 @@ For each asset `a` in a vault holding `N = open`, `O = offered`, `L = lot`, `D =
 | `Amend(...)` | `spend` | None (`[]`) | **No** | If `offered' > 0`: finite `lo < hi`, `hi < offer_until' <= min(expiry, lo + max_offer_window_ms)`; if `offered' == 0`: none | `datum.writer` |
 | `Reclaim` | `spend` + `mint(Burn)` | `-1 beacon` | **No** | If `open > 0`: `is_entirely_after(range, expiry)`; if `open == 0`: none | `datum.writer` |
 | Voluntary `Burn` | `mint(Burn)` | Strictly negative `0x01` option tokens only | **No** | None required | Holder |
+| `Fill(qty)` *(P1)* | `listing.spend` | None | **No** (reads live vault ref) | Finite `hi <= vault.terms.expiry` | Permissionless |
+| `Cancel` *(P1)* | `listing.spend` | None | **No** | None required | `datum.owner` |
 
 ## 6. Protocol Invariants
 
@@ -85,7 +87,7 @@ For each asset `a` in a vault holding `N = open`, `O = offered`, `L = lot`, `D =
 | I8 | Immutable series terms, identity and address | `expect_vault_continuation` preserves exact `address` (including stake credential), `terms`, `writer`, `vault_id`, `premium_asset`, `deposit` |
 | I9 | Allowed asset set enforced | Valid asset IDs, `collateral != strike`, own policy banned as collateral/strike, foreign native tokens rejected |
 | I10 | Beacon authenticity and lifecycle | Exactly 1 beacon minted at creation, preserved on continuations, burned on `Reclaim`; voluntary burns outside vault spends cannot burn beacons |
-| I11 | Optional resale bounded and authentic *(P1)* | Deferred to P1 (`listing.ak`); not deployed in P0 |
+| I11 | Secondary resale bounded and authentic *(P1)* | `listing.ak` F1–F9 & `Cancel`: canonical `0x01` option under `vault_policy`, permitted quote asset, authenticated live backing vault ref with `open > 0`, `hi <= expiry`, `prev = Some(own_ref)`, ceiling ask payment, ADA support conservation, owner-authorized cancel |
 | I12 | Governance cannot block exits or alter obligations | `Exercise`, `Close`, `Collect`, `Amend`, `Reclaim` never read Settings; invalid Settings fail W10 on new writes/grants/buys only |
 | I13 | Only issued (`open`) lots are assignable | `Exercise` checks `0 < lots <= datum.open`; `Write` sets `open = 0` |
 | I14 | Full rounded-up premium paid before option mint | `Buy` checks exact `+n` mint and continuation balance `>= input + premium_due(n)` on `premium_asset` |

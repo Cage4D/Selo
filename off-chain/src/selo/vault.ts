@@ -1,6 +1,7 @@
 import {
   type BuiltTx,
   deserializeAddress,
+  guard,
   mConStr0,
   mint,
   networkConfig,
@@ -39,11 +40,20 @@ import {
 } from "./datum.js";
 import {
   type AppliedFaucetScript,
+  type AppliedListingScript,
   type AppliedVaultScript,
+  applyListingScript,
   applyVaultScript,
   type Blueprint,
   getFaucetScript,
 } from "./scripts.js";
+import {
+  cancelListingParts,
+  DEFAULT_LISTING_SUPPORT_ADA,
+  fillParts,
+  listParts,
+  parseAuthenticListing,
+} from "./listing.js";
 import { parseAuthenticVault } from "./discovery.js";
 import {
   assetsEqual,
@@ -995,6 +1005,8 @@ export type SeloClientConfig = {
   vaultParams: VaultScriptParams;
   vaultRefUtxo?: UTxO;
   faucetRefUtxo?: UTxO;
+  listingAllowedQuotes?: Asset[];
+  listingRefUtxo?: UTxO;
   blueprint?: Blueprint;
 };
 
@@ -1012,8 +1024,10 @@ export class SeloClient {
   readonly builder: TxBuilder;
   readonly vaultScript: AppliedVaultScript;
   readonly faucetScript: AppliedFaucetScript;
+  readonly listingScript?: AppliedListingScript;
   vaultRefUtxo?: UTxO;
   faucetRefUtxo?: UTxO;
+  listingRefUtxo?: UTxO;
 
   constructor(config: SeloClientConfig) {
     this.provider = config.provider;
@@ -1031,8 +1045,19 @@ export class SeloClient {
       config.blueprint,
     );
     this.faucetScript = getFaucetScript(config.blueprint);
+    if (config.listingAllowedQuotes) {
+      this.listingScript = applyListingScript(
+        {
+          vaultPolicy: this.vaultScript.policyId,
+          allowedQuotes: config.listingAllowedQuotes,
+        },
+        this.networkId,
+        config.blueprint,
+      );
+    }
     this.vaultRefUtxo = config.vaultRefUtxo;
     this.faucetRefUtxo = config.faucetRefUtxo;
+    this.listingRefUtxo = config.listingRefUtxo;
   }
 
   /** Align a timestamp down to a canonical slot start (whole second on 1s slot chains). */
@@ -1109,13 +1134,17 @@ export class SeloClient {
     premiumDen: bigint;
     offerUntilMs: bigint;
     depositLovelace?: bigint;
+    writer?: Credential;
+    writerAuthorizer?: ScriptAuthorizer;
+    extraSigners?: string[];
     stakeCredentialHash?: string;
     txWindowMs?: number;
   }): Promise<BuiltIntentTx> {
     const { utxo: settingsUtxo, params } = await this.loadLiveSettings();
-    const { writer, stakeHash, seed } = await this.resolveWriterInfo(
+    const { writer: defaultWriter, stakeHash, seed } = await this.resolveWriterInfo(
       input.stakeCredentialHash,
     );
+    const writer = input.writer ?? defaultWriter;
     const now = this.alignSlotStart(await chainTime(this.provider));
     const txWin = input.txWindowMs ?? DEFAULT_TX_WINDOW_MS;
     const validFromMs = now;
@@ -1136,13 +1165,18 @@ export class SeloClient {
       offerUntilMs: input.offerUntilMs,
       depositLovelace: deposit,
       writer,
+      writerAuthorizer: input.writerAuthorizer,
       stakeCredentialHash: stakeHash,
       networkId: this.networkId,
       validFromMs,
       validUntilMs,
     });
 
-    const built = await this.builder.build(parts, { payer: this.wallet });
+    const allParts = [
+      ...parts,
+      ...(input.extraSigners ?? []).map((keyHash) => guard.pubKey({ keyHash })),
+    ];
+    const built = await this.builder.build(allParts, { payer: this.wallet });
     const warnings: string[] = [];
     const totalColl = input.lots * input.terms.lot;
     let feeSupportAda = 0n;
@@ -1411,6 +1445,7 @@ export class SeloClient {
   async buildClose(input: {
     vaultUtxo: UTxO;
     lots: bigint;
+    writerAuthorizer?: ScriptAuthorizer;
   }): Promise<BuiltIntentTx> {
     const datum = this.requireAuthenticVault(input.vaultUtxo);
     const sh = seriesHash(datum.terms);
@@ -1421,6 +1456,7 @@ export class SeloClient {
       vaultUtxo: input.vaultUtxo,
       datum,
       lots: input.lots,
+      writerAuthorizer: input.writerAuthorizer,
     });
     const built = await this.builder.build(parts, { payer: this.wallet });
     return {
@@ -1446,13 +1482,17 @@ export class SeloClient {
   }
 
   /** Governance-independent exit: NEVER reads Settings. */
-  async buildCollect(input: { vaultUtxo: UTxO }): Promise<BuiltIntentTx> {
+  async buildCollect(input: {
+    vaultUtxo: UTxO;
+    writerAuthorizer?: ScriptAuthorizer;
+  }): Promise<BuiltIntentTx> {
     const datum = this.requireAuthenticVault(input.vaultUtxo);
     const { parts, continuationValue } = collectParts({
       vaultScript: this.vaultScript,
       refUtxo: this.vaultRefUtxo,
       vaultUtxo: input.vaultUtxo,
       datum,
+      writerAuthorizer: input.writerAuthorizer,
     });
     const built = await this.builder.build(parts, { payer: this.wallet });
     return {
@@ -1485,6 +1525,7 @@ export class SeloClient {
     premiumDen: bigint;
     offerUntilMs: bigint;
     txWindowMs?: number;
+    writerAuthorizer?: ScriptAuthorizer;
   }): Promise<BuiltIntentTx> {
     const datum = this.requireAuthenticVault(input.vaultUtxo);
     let validFromMs: number | undefined;
@@ -1506,6 +1547,7 @@ export class SeloClient {
       offerUntilMs: input.offerUntilMs,
       validFromMs,
       validUntilMs,
+      writerAuthorizer: input.writerAuthorizer,
     });
     const built = await this.builder.build(parts, { payer: this.wallet });
     return {
@@ -1533,7 +1575,11 @@ export class SeloClient {
   }
 
   /** Governance-independent exit: NEVER reads Settings. */
-  async buildReclaim(input: { vaultUtxo: UTxO }): Promise<BuiltIntentTx> {
+  async buildReclaim(input: {
+    vaultUtxo: UTxO;
+    writerAuthorizer?: ScriptAuthorizer;
+    extraSigners?: string[];
+  }): Promise<BuiltIntentTx> {
     const datum = this.requireAuthenticVault(input.vaultUtxo);
     const sh = seriesHash(datum.terms);
     const beaconUnit = this.vaultScript.policyId + beaconTokenName(sh);
@@ -1557,8 +1603,13 @@ export class SeloClient {
       vaultUtxo: input.vaultUtxo,
       datum,
       validFromMs,
+      writerAuthorizer: input.writerAuthorizer,
     });
-    const built = await this.builder.build(parts, { payer: this.wallet });
+    const allParts = [
+      ...parts,
+      ...(input.extraSigners ?? []).map((keyHash) => guard.pubKey({ keyHash })),
+    ];
+    const built = await this.builder.build(allParts, { payer: this.wallet });
     return {
       built,
       intent: {
@@ -1636,14 +1687,194 @@ export class SeloClient {
     };
   }
 
+  private requireListingScript(): AppliedListingScript {
+    if (!this.listingScript) {
+      throw new SeloError(
+        "INVALID_PARAMS",
+        "Listing validator is not configured on SeloClient (pass listingAllowedQuotes).",
+      );
+    }
+    return this.listingScript;
+  }
+
+  /** P1 Secondary resale: list Selo option tokens at a fixed ask price. */
+  async buildList(input: {
+    offer: Asset;
+    ask: Asset;
+    priceNum: bigint;
+    priceDen: bigint;
+    qty: bigint;
+    owner?: Credential;
+    supportLovelace?: bigint;
+  }): Promise<BuiltIntentTx> {
+    const listingScript = this.requireListingScript();
+    let owner = input.owner;
+    if (!owner) {
+      const { changeAddress } = await this.builder.readPayer(this.wallet);
+      const { pubKeyHash } = deserializeAddress(changeAddress);
+      if (!pubKeyHash) {
+        throw new SeloError("INVALID_PARAMS", "Wallet address has no payment key hash.");
+      }
+      owner = { kind: "key", hash: pubKeyHash };
+    }
+    const { parts, listingValue } = listParts({
+      listingScript,
+      owner,
+      offer: input.offer,
+      ask: input.ask,
+      priceNum: input.priceNum,
+      priceDen: input.priceDen,
+      qty: input.qty,
+      supportLovelace: input.supportLovelace,
+    });
+    const built = await this.builder.build(parts, { payer: this.wallet });
+    return {
+      built,
+      intent: {
+        action: "list",
+        network: networkLabel(this.network),
+        inputs: [],
+        outputs: [
+          {
+            label: "selo_listing",
+            address: listingScript.address,
+            value: listingValue,
+          },
+        ],
+        mint: [],
+        fee: 0n,
+        feeAsset: ADA_ASSET,
+        supportAda: input.supportLovelace ?? DEFAULT_LISTING_SUPPORT_ADA,
+        warnings: [],
+      },
+    };
+  }
+
+  /** P1 Secondary resale: fill a listing against a live backing vault reference. */
+  async buildFill(input: {
+    listingUtxo: UTxO;
+    vaultRefUtxo: UTxO;
+    qty: bigint;
+    recipientAddress?: string;
+    txWindowMs?: number;
+  }): Promise<BuiltIntentTx> {
+    const listingScript = this.requireListingScript();
+    const parsedListing = parseAuthenticListing(
+      input.listingUtxo,
+      listingScript.scriptHash,
+      this.vaultScript.policyId,
+      listingScript.params.allowedQuotes,
+    );
+    if (!parsedListing) {
+      throw new SeloError("STALE_INPUT", "Listing UTxO is invalid or belongs to another deployment.");
+    }
+    const vaultDatum = this.requireAuthenticVault(input.vaultRefUtxo);
+    const now = this.alignSlotStart(await chainTime(this.provider));
+    if (BigInt(now) >= vaultDatum.terms.expiryMs) {
+      throw new SeloError("SERIES_EXPIRED", "Option series has expired; resale is closed.");
+    }
+    const { changeAddress } = await this.builder.readPayer(this.wallet);
+    const recipient = input.recipientAddress ?? changeAddress;
+    const maxTtlMs = BigInt(now + (input.txWindowMs ?? DEFAULT_TX_WINDOW_MS));
+    const cappedUntil = vaultDatum.terms.expiryMs < maxTtlMs ? vaultDatum.terms.expiryMs : maxTtlMs;
+    const validUntilMs = this.alignSlotStart(Number(cappedUntil));
+
+    const { parts, payAmount, continuationValue } = fillParts({
+      listingScript,
+      listingRefUtxo: this.listingRefUtxo,
+      listingUtxo: input.listingUtxo,
+      datum: parsedListing.datum,
+      vaultRefUtxo: input.vaultRefUtxo,
+      vaultDatum,
+      qty: input.qty,
+      recipientAddress: recipient,
+      validUntilMs,
+    });
+    const built = await this.builder.build(parts, { payer: this.wallet });
+    return {
+      built,
+      intent: {
+        action: "fill",
+        network: networkLabel(this.network),
+        inputs: [input.listingUtxo.input],
+        validityEndMs: BigInt(validUntilMs),
+        outputs: [
+          {
+            label: "selo_listing",
+            address: input.listingUtxo.output.address,
+            value: continuationValue,
+          },
+          {
+            label: "selo_fill_recipient",
+            address: recipient,
+            value: {
+              lovelace: DEFAULT_LISTING_SUPPORT_ADA,
+              [assetToUnit(parsedListing.datum.offer)]: input.qty,
+            },
+          },
+        ],
+        mint: [],
+        fee: 0n,
+        feeAsset: ADA_ASSET,
+        supportAda: DEFAULT_LISTING_SUPPORT_ADA,
+        warnings: [
+          `Paying ${payAmount} base units of ${assetToUnit(parsedListing.datum.ask)} to buy ${input.qty} resold option(s).`,
+        ],
+      },
+    };
+  }
+
+  /** P1 Secondary resale: owner cancels listing and recovers options + proceeds. */
+  async buildCancelListing(input: {
+    listingUtxo: UTxO;
+    ownerAuthorizer?: ScriptAuthorizer;
+  }): Promise<BuiltIntentTx> {
+    const listingScript = this.requireListingScript();
+    const parsedListing = parseAuthenticListing(
+      input.listingUtxo,
+      listingScript.scriptHash,
+      this.vaultScript.policyId,
+      listingScript.params.allowedQuotes,
+    );
+    if (!parsedListing) {
+      throw new SeloError("STALE_INPUT", "Listing UTxO is invalid or belongs to another deployment.");
+    }
+    const { parts } = cancelListingParts({
+      listingScript,
+      listingRefUtxo: this.listingRefUtxo,
+      listingUtxo: input.listingUtxo,
+      datum: parsedListing.datum,
+      ownerAuthorizer: input.ownerAuthorizer,
+    });
+    const built = await this.builder.build(parts, { payer: this.wallet });
+    return {
+      built,
+      intent: {
+        action: "cancel_listing",
+        network: networkLabel(this.network),
+        inputs: [input.listingUtxo.input],
+        outputs: [],
+        mint: [],
+        fee: 0n,
+        feeAsset: ADA_ASSET,
+        supportAda: 0n,
+        warnings: [],
+      },
+    };
+  }
+
   async buildDeployRefScript(
-    kind: "vault" | "faucet",
+    kind: "vault" | "faucet" | "listing",
     holderAddress?: string,
   ): Promise<BuiltIntentTx> {
     const { changeAddress } = await this.builder.readPayer(this.wallet);
     const addr = holderAddress ?? changeAddress;
     const script =
-      kind === "vault" ? this.vaultScript.script : this.faucetScript.script;
+      kind === "vault"
+        ? this.vaultScript.script
+        : kind === "faucet"
+          ? this.faucetScript.script
+          : this.requireListingScript().script;
     const parts = deployRefScriptParts({ holderAddress: addr, script });
     const built = await this.builder.build(parts, { payer: this.wallet });
     return {

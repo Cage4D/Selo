@@ -289,6 +289,21 @@ export async function createSeloClientFromManifest(options: {
     }
   }
 
+  let listingRefUtxo: UTxO | undefined;
+  if (manifest.listing?.refUtxo) {
+    try {
+      const utxos = await provider.fetchUTxOs(
+        manifest.listing.refUtxo.txHash,
+        manifest.listing.refUtxo.outputIndex,
+      );
+      listingRefUtxo = utxos.find(
+        (u) => u.input.outputIndex === manifest.listing!.refUtxo!.outputIndex,
+      );
+    } catch {
+      // Fallback to inline script.
+    }
+  }
+
   const client = new SeloClient({
     provider,
     network,
@@ -297,6 +312,8 @@ export async function createSeloClientFromManifest(options: {
     vaultParams,
     vaultRefUtxo,
     faucetRefUtxo,
+    listingAllowedQuotes: manifest.listing?.allowedQuotes,
+    listingRefUtxo,
   });
 
   return { client, settings, wallet, provider };

@@ -19,14 +19,19 @@ import { authorizationParts } from "@contracts-library/meshjs";
 
 import {
   ADA_ASSET,
+  applyListingScript,
   beaconTokenName,
   chainTime,
   decodeVaultDatum,
   defaultDevnetSeloParams,
   DEFAULT_MAX_OFFER_WINDOW_MS,
   DEVNET_MIN_GRANT_BUFFER_MS,
+  discoverListings,
   getVault,
   launchSettings,
+  listingDatumToData,
+  listingRedeemerCancel,
+  listingRedeemerFill,
   mintRedeemerBurn,
   mintRedeemerIssue,
   mintRedeemerWriteGrant,
@@ -519,6 +524,82 @@ async function main() {
             value: { lovelace: 2_000_000n, [optionUnit]: 10n },
           }),
           validity({ from: grantNow, until: grantNow + 5_000 }),
+        ],
+        { payer: writerA.wallet },
+      ),
+    ),
+  );
+
+  // Attack 13 (I11 / F6) & Attack 14 (I11 / Cancel): P1 Secondary Resale Listing attacks
+  const listingScript = applyListingScript({
+    vaultPolicy: policyId,
+    allowedQuotes: [tusdm],
+  });
+  const listingClientAttacker = new SeloClient({
+    provider,
+    network,
+    wallet: attacker.wallet,
+    settings: settings.ref,
+    vaultParams,
+    listingAllowedQuotes: [tusdm],
+  });
+  const listBuilt = await listingClientAttacker.buildList({
+    offer: { policyId, assetNameHex: optionName },
+    ask: ADA_ASSET,
+    priceNum: 50_000n,
+    priceDen: 1n,
+    qty: 5n,
+  });
+  const listTx = await signSubmitWait(provider, listBuilt.built, attacker.address);
+  const listings = await discoverListings(provider, listingScript);
+  const liveListing = listings.find((l) => l.utxo.input.txHash === listTx)!;
+
+  results.push(
+    await expectAttackRejected("I11", "Listing Fill underpays ask by 1 lovelace (F6)", () =>
+      rawBuilder.build(
+        [
+          referenceInput({ utxo: vaultB, label: "vref" }),
+          spend.plutus({
+            utxo: liveListing.utxo,
+            script: listingScript.script,
+            redeemer: {
+              data: (tx) => listingRedeemerFill(1n, 0, tx.referenceInput(vaultB.input)),
+            },
+          }),
+          output({
+            address: listingScript.address,
+            value: {
+              lovelace: liveListing.quote.lovelaceBalance + 49_999n,
+              [optionUnit]: 4n,
+            },
+            datum: {
+              type: "inline",
+              data: listingDatumToData({
+                ...liveListing.quote.datum,
+                prev: liveListing.utxo.input,
+              }),
+            },
+          }),
+          output({
+            address: writerA.address,
+            value: { lovelace: 2_000_000n, [optionUnit]: 1n },
+          }),
+          validity({ until: shortUntil }),
+        ],
+        { payer: writerA.wallet },
+      ),
+    ),
+  );
+
+  results.push(
+    await expectAttackRejected("I11", "Stranger attempts to Cancel owner's listing", () =>
+      rawBuilder.build(
+        [
+          spend.plutus({
+            utxo: liveListing.utxo,
+            script: listingScript.script,
+            redeemer: { data: listingRedeemerCancel() },
+          }),
         ],
         { payer: writerA.wallet },
       ),

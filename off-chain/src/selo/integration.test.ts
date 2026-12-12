@@ -12,16 +12,20 @@ import { describe, expect, it } from "vitest";
 
 import {
   ADA_ASSET,
+  applyWriterAuthScript,
   chainTime,
   defaultDevnetSeloParams,
   DEVNET_MIN_GRANT_BUFFER_MS,
   DEFAULT_MAX_OFFER_WINDOW_MS,
+  discoverListings,
   getGrants,
   getVault,
   hasBundledBlueprint,
   launchSettings,
+  optionTokenName,
   pinnedVestingHash,
   ProtocolSettings,
+  registerWithdrawalScript,
   SeloClient,
   seriesHash,
   type SeriesTerms,
@@ -194,7 +198,12 @@ async function findVaultInTx(
       );
       expect(faucetRefUtxo).toBeDefined();
 
-      const makeClient = (wallet: MeshWallet, withSettings = true) =>
+      const makeClient = (
+        wallet: MeshWallet,
+        withSettings = true,
+        listingAllowedQuotes?: typeof tusdm[],
+        listingRefUtxo?: UTxO,
+      ) =>
         new SeloClient({
           provider,
           network,
@@ -203,6 +212,8 @@ async function findVaultInTx(
           vaultParams,
           vaultRefUtxo,
           faucetRefUtxo,
+          listingAllowedQuotes,
+          listingRefUtxo,
         });
 
       const clientA = makeClient(writerA.wallet);
@@ -610,6 +621,112 @@ async function findVaultInTx(
         ),
         policyId,
       );
+
+      // =========================================================================
+      // P1 Scenario A: Secondary Resale Listing (List -> Fill -> Cancel)
+      // =========================================================================
+      const listingAllowed = [tusdm];
+      const adminListingClient = makeClient(admin.wallet, true, listingAllowed);
+      const lRefTx = await signSubmitWait(
+        provider,
+        (await adminListingClient.buildDeployRefScript("listing", admin.address)).built,
+        admin.address,
+      );
+      const listingRefUtxo = (await provider.fetchUTxOs(lRefTx)).find(
+        (u) => u.output.scriptRef,
+      );
+      expect(listingRefUtxo).toBeDefined();
+
+      const buyerListingClient = makeClient(
+        buyer.wallet,
+        true,
+        listingAllowed,
+        listingRefUtxo,
+      );
+      const writerAListingClient = makeClient(
+        writerA.wallet,
+        true,
+        listingAllowed,
+        listingRefUtxo,
+      );
+      // Buyer currently holds 10 options of sharedTerms (bought 20 from B, 10 from A, exercised 10 on A, still has 20!)
+      const sharedOptAsset = {
+        policyId,
+        assetNameHex: optionTokenName(seriesHash(sharedTerms)),
+      };
+      const listBuilt = await buyerListingClient.buildList({
+        offer: sharedOptAsset,
+        ask: ADA_ASSET,
+        priceNum: 30_000n,
+        priceDen: 1n,
+        qty: 5n,
+      });
+      const listTx = await signSubmitWait(provider, listBuilt.built, buyer.address);
+      let listings = await discoverListings(provider, buyerListingClient.listingScript!);
+      const activeListing = listings.find((l) => l.utxo.input.txHash === listTx);
+      expect(activeListing).toBeDefined();
+
+      // WriterA fills 2 of the 5 listed options against live backing vaultB (open=20)
+      const fillBuilt = await writerAListingClient.buildFill({
+        listingUtxo: activeListing!.utxo,
+        vaultRefUtxo: vaultB,
+        qty: 2n,
+      });
+      const fillTx = await signSubmitWait(provider, fillBuilt.built, writerA.address);
+      listings = await discoverListings(provider, buyerListingClient.listingScript!);
+      const continuedListing = listings.find((l) => l.utxo.input.txHash === fillTx);
+      expect(continuedListing?.quote.offeredQty).toBe(3n);
+
+      // Buyer cancels listing and collects remaining 3 options + 60,000 lovelace proceeds
+      const cancelBuilt = await buyerListingClient.buildCancelListing({
+        listingUtxo: continuedListing!.utxo,
+      });
+      await signSubmitWait(provider, cancelBuilt.built, buyer.address);
+
+      // =========================================================================
+      // P1 Scenario B: Script-Credential Writer (withdraw-0 multisig authorizer)
+      // =========================================================================
+      const writerAuth = applyWriterAuthScript([writerA.pubKeyHash], 1);
+      const regBuilt = await clientA.builder.build(
+        [registerWithdrawalScript(writerAuth.script)],
+        { payer: writerA.wallet },
+      );
+      await signSubmitWait(provider, regBuilt, writerA.address);
+
+      const scriptCred = { kind: "script" as const, hash: writerAuth.scriptHash };
+      const scriptAuthorizer = { scriptCbor: writerAuth.script.code };
+      const nowSw = clientA.alignSlotStart(await chainTime(provider));
+      const swTerms: SeriesTerms = {
+        collateral: ADA_ASSET,
+        strike: tusdm,
+        lot: 1_000_000n,
+        strikeNum: 1n,
+        strikeDen: 5n,
+        expiryMs: BigInt(clientA.alignSlotStart(nowSw + 3_600_000)),
+      };
+      const swWrite = await clientA.buildWrite({
+        terms: swTerms,
+        lots: 10n,
+        premiumAsset: ADA_ASSET,
+        premiumNum: 25_000n,
+        premiumDen: 1n,
+        offerUntilMs: BigInt(clientA.alignSlotStart(nowSw + 1_800_000)),
+        writer: scriptCred,
+        writerAuthorizer: scriptAuthorizer,
+        extraSigners: [writerA.pubKeyHash],
+      });
+      let swVault = await findVaultInTx(
+        provider,
+        await signSubmitWait(provider, swWrite.built, writerA.address),
+        policyId,
+      );
+      // Reclaim unsold vault via withdraw-0 script credential (proves script auth on spend too!)
+      const swReclaim = await clientA.buildReclaim({
+        vaultUtxo: swVault,
+        writerAuthorizer: scriptAuthorizer,
+        extraSigners: [writerA.pubKeyHash],
+      });
+      await signSubmitWait(provider, swReclaim.built, writerA.address);
 
       // =========================================================================
       // Scenario 7 & 9 & 10: Paused Settings, Invalid Settings (W10), Closed

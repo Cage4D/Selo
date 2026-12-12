@@ -74,6 +74,40 @@ export type VaultScriptParams = {
   minGrantBufferMs: bigint;
 };
 
+export type ListingDatum = {
+  owner: Credential;
+  offer: Asset;
+  ask: Asset;
+  priceNum: bigint;
+  priceDen: bigint;
+  prev: OutRef | null;
+};
+
+export type ListingQuote = {
+  listing: OutRef;
+  address: string;
+  datum: ListingDatum;
+  seriesHash: string;
+  offeredQty: bigint;
+  askBalance: bigint;
+  lovelaceBalance: bigint;
+};
+
+export type ListingScriptParams = {
+  vaultPolicy: string;
+  allowedQuotes: Asset[];
+};
+
+export type SeriesActivity = {
+  seriesHash: string;
+  optionUnit: string;
+  totalMinted: bigint;
+  totalBurned: bigint;
+  circulatingSupply: bigint;
+  mintEvents: number;
+  burnEvents: number;
+};
+
 export type GrantSchedule = {
   startTimeMs: bigint;
   endTimeMs: bigint;
@@ -134,7 +168,11 @@ export type TxIntent = {
     | "reclaim"
     | "burn"
     | "faucet"
-    | "deploy_ref";
+    | "deploy_ref"
+    | "list"
+    | "fill"
+    | "cancel_listing"
+    | "register_script_writer";
   network: "preprod" | "devnet" | "preview" | "mainnet";
   inputs: OutRef[];
   validityStartSlot?: number;
@@ -201,6 +239,12 @@ export type DeploymentManifest = {
       maxOfferWindowMs: string;
       minGrantBufferMs: string;
     };
+    refUtxo?: OutRef;
+  };
+  listing?: {
+    scriptHash: string;
+    address: string;
+    allowedQuotes: Asset[];
     refUtxo?: OutRef;
   };
   faucet: {

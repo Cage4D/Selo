@@ -129,6 +129,26 @@
     "grantWrite": "a49cf5e2439c76e8fd2d3e9b069673de7e418274174fb283164e0465ce0da517",
     "grantClaim": "33e7f97bcfb3f75b3c55f576c9258721f4036280a397a7e4ba5af9be51919b68",
     "grantExercise": "95121962e1cc1d1a3f4f45dc393e642d31e65f5747c6c71ae4fbab1ec07ceee1",
-    "expiredReclaim": "8ae9babf4eed6a6b77015901e75d35a0a0d611cc6512af77a83c4ec63c5f94b1"
+    "expiredReclaim": "8ae9babf4eed6a6b77015901e75d35a0a0d611cc6512af77a83c4ec63c5f94b1",
+    "settingsPropose": "c9d963fa63d8aa3598286c3b624091c0e628ccb4f0287bb28064b19b5cae1e3c",
+    "deployListingRef": "5c5fafe3fe381c44a4cb39f7a9c9015386703c4f01609c39f6f370624cf7c3e2",
+    "listingCreate": "78a354e6779381d5c154ccc0e2b456c85f6e541885499ea3e9abf07c56c74c0a",
+    "listingFill": "c49e9f2df3bd7ac43f60b114ef042482c013aa37eed006be36fa66e2912dbcf4",
+    "listingCancel": "2a9e8732d93b68b0f7b2b5288926d7195fb52b90464239d8884dd877ac8e2fed",
+    "settingsApply": "9981e30450b4fefcc1b2982e66e0d9d4302b57380fc8a0933e7504a061282fc7"
+  },
+  "listing": {
+    "scriptHash": "9bdff0f63a2185663df58c216d44a410826a1c838f709a0af2f563fa",
+    "address": "addr_test1wzdalu8k8gsc2e3a7kxzzm2y5sggy6susw8hpxs27t6k87slnun4c",
+    "allowedQuotes": [
+      {
+        "policyId": "ad9a0d579754020f412feae34dbed27dd2f8f6a3cc0ab688475fe9ca",
+        "assetNameHex": "745553444d"
+      }
+    ],
+    "refUtxo": {
+      "outputIndex": 0,
+      "txHash": "5c5fafe3fe381c44a4cb39f7a9c9015386703c4f01609c39f6f370624cf7c3e2"
+    }
   }
 }

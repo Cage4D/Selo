@@ -4,18 +4,25 @@ import { describe, expect, it } from "vitest";
 import {
   ADA_ASSET,
   amendParts,
+  applyListingScript,
   applyVaultScript,
+  applyWriterAuthScript,
   beaconTokenName,
   bestAsksByCurrency,
   comparePremiumPerLot,
+  decodeListingDatum,
   decodeVaultDatum,
   DEFAULT_MAX_OFFER_WINDOW_MS,
   faucetParts,
+  fillPay,
   getFaucetScript,
+  getSeriesActivity,
   getTxStatus,
   hasBundledBlueprint,
+  listingDatumToData,
   MAX_DURATION_CAP_MS,
   optionTokenName,
+  parseAuthenticListing,
   parseAuthenticVault,
   pinnedVestingHash,
   PREPROD_MIN_GRANT_BUFFER_MS,
@@ -31,6 +38,7 @@ import {
   vaultIdFromSeed,
   voluntaryBurnParts,
   writeGrantParts,
+  type ListingDatum,
   type Quote,
   type SeriesTerms,
   type VaultDatum,
@@ -412,5 +420,100 @@ describe("Selo blueprint derivation & discovery authentication", () => {
     } as unknown as IFetcher;
     expect(await getTxStatus(mock404, "aa".repeat(32))).toBe("pending");
     expect(await getTxStatus(mock503, "aa".repeat(32))).toBe("unknown");
+  });
+
+  it.runIf(bundled)("derives P1 listing & writer_auth scripts, round-trips ListingDatum, and parses mint history", async () => {
+    const appliedVault = applyVaultScript(
+      {
+        settingsPolicy: "11".repeat(28),
+        settingsTokenName: "73657474696e6773",
+        vestingHash: pinnedVestingHash(),
+        maxOfferWindowMs: DEFAULT_MAX_OFFER_WINDOW_MS,
+        minGrantBufferMs: PREPROD_MIN_GRANT_BUFFER_MS,
+      },
+      0,
+    );
+    const appliedListing = applyListingScript(
+      { vaultPolicy: appliedVault.policyId, allowedQuotes: [TUSDM_ASSET] },
+      0,
+    );
+    expect(appliedListing.scriptHash).toMatch(/^[0-9a-f]{56}$/);
+    expect(appliedListing.address.startsWith("addr_test1w")).toBe(true);
+
+    const writerAuth = applyWriterAuthScript(["01".repeat(28), "02".repeat(28)], 2);
+    expect(writerAuth.scriptHash).toMatch(/^[0-9a-f]{56}$/);
+    expect(() => applyWriterAuthScript(["01".repeat(28)], 2)).toThrow(/threshold/);
+
+    const sh = seriesHash(PARITY_TERMS);
+    const offerAsset = {
+      policyId: appliedVault.policyId,
+      assetNameHex: optionTokenName(sh),
+    };
+    const listingDatum: ListingDatum = {
+      owner: { kind: "key", hash: "01".repeat(28) },
+      offer: offerAsset,
+      ask: TUSDM_ASSET,
+      priceNum: 10n,
+      priceDen: 3n,
+      prev: { txHash: "ab".repeat(32), outputIndex: 1 },
+    };
+    const cbor = serializeData(listingDatumToData(listingDatum), "Mesh");
+    expect(decodeListingDatum(cbor)).toEqual(listingDatum);
+    expect(fillPay(5n, 10n, 3n)).toBe(17n);
+
+    const validListingUtxo: UTxO = {
+      input: { txHash: "cd".repeat(32), outputIndex: 0 },
+      output: {
+        address: appliedListing.address,
+        amount: [
+          { unit: "lovelace", quantity: "2000000" },
+          { unit: appliedVault.policyId + optionTokenName(sh), quantity: "10" },
+        ],
+        plutusData: cbor,
+      },
+    };
+    const parsed = parseAuthenticListing(
+      validListingUtxo,
+      appliedListing.scriptHash,
+      appliedVault.policyId,
+      [TUSDM_ASSET],
+    );
+    expect(parsed?.offeredQty).toBe(10n);
+    expect(parsed?.seriesHash).toBe(sh);
+
+    // Reject foreign dust token in listing (F4)
+    const dirtyListing: UTxO = {
+      ...validListingUtxo,
+      output: {
+        ...validListingUtxo.output,
+        amount: [
+          ...validListingUtxo.output.amount,
+          { unit: "ff".repeat(28) + "4a554e4b", quantity: "1" },
+        ],
+      },
+    };
+    expect(
+      parseAuthenticListing(
+        dirtyListing,
+        appliedListing.scriptHash,
+        appliedVault.policyId,
+        [TUSDM_ASSET],
+      ),
+    ).toBeNull();
+
+    // Mint-history activity aggregation (P1 #5)
+    const mockHistoryFetcher = {
+      get: async () => [
+        { amount: "50", action: "minted" },
+        { amount: "20", action: "minted" },
+        { amount: "-15", action: "burned" },
+      ],
+    } as unknown as IFetcher;
+    const activity = await getSeriesActivity(mockHistoryFetcher, appliedVault.policyId, sh);
+    expect(activity?.totalMinted).toBe(70n);
+    expect(activity?.totalBurned).toBe(15n);
+    expect(activity?.circulatingSupply).toBe(55n);
+    expect(activity?.mintEvents).toBe(2);
+    expect(activity?.burnEvents).toBe(1);
   });
 });

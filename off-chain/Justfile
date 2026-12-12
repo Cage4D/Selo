@@ -30,6 +30,12 @@ unpause: _install
 deploy-refs: _install
     npx tsx src/cli.ts deploy-refs
 
+deploy-listing: _install
+    npx tsx src/cli.ts deploy-listing
+
+activity seriesHash="": _install
+    npx tsx src/cli.ts activity {{seriesHash}}
+
 seed-preprod lots="500" vaults="4": _install
     npx tsx src/cli.ts seed-preprod {{lots}} {{vaults}}
 

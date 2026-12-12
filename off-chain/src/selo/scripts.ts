@@ -1,6 +1,7 @@
 import {
   applyCborEncoding,
   applyParamsToScript,
+  type Data,
   type PlutusScript,
   resolveScriptHash,
   serializePlutusScript,
@@ -8,8 +9,12 @@ import {
 import { vestingScript } from "@contracts-library/meshjs";
 
 import { bundledBlueprint } from "../blueprint.generated.js";
-import { vaultParamsToData } from "./datum.js";
-import { SeloError, type VaultScriptParams } from "./types.js";
+import { assetToData, vaultParamsToData } from "./datum.js";
+import {
+  type ListingScriptParams,
+  SeloError,
+  type VaultScriptParams,
+} from "./types.js";
 
 export const LANGUAGE_VERSION = "V3" as const;
 
@@ -142,4 +147,78 @@ export function getFaucetScript(blueprint?: Blueprint): AppliedFaucetScript {
     tusdmUnit: policyId + TUSDM_NAME_HEX,
     tprojUnit: policyId + TPROJ_NAME_HEX,
   };
+}
+
+export type AppliedListingScript = {
+  script: PlutusScript;
+  scriptHash: string;
+  address: string;
+  params: ListingScriptParams;
+};
+
+/**
+ * Apply deployment parameters (`vault_policy`, `allowed_quotes`) to the P1
+ * secondary resale listing validator. Enterprise address for one-query discovery.
+ */
+export function applyListingScript(
+  params: ListingScriptParams,
+  networkId: 0 | 1 = 0,
+  blueprint?: Blueprint,
+): AppliedListingScript {
+  const bp = blueprint ?? bundledBlueprint;
+  if (!bp) {
+    throw new SeloError(
+      "INVALID_PARAMS",
+      "No blueprint was bundled into this build. Build on-chain (`just build`) first.",
+    );
+  }
+  const compiled = findValidator(bp, "listing.spend");
+  const paramData: Data[] = [
+    params.vaultPolicy,
+    params.allowedQuotes.map(assetToData),
+  ];
+  const code = applyParamsToScript(compiled, paramData, "Mesh");
+  const script: PlutusScript = { code, version: LANGUAGE_VERSION };
+  const scriptHash = resolveScriptHash(code, LANGUAGE_VERSION);
+  const address = serializePlutusScript(script, undefined, networkId).address;
+  return { script, scriptHash, address, params };
+}
+
+export type AppliedWriterAuthScript = {
+  script: PlutusScript;
+  scriptHash: string;
+  signers: string[];
+  threshold: number;
+};
+
+/**
+ * Apply `(signers, threshold)` to the P1 withdraw-0 multisig writer authorizer.
+ */
+export function applyWriterAuthScript(
+  signers: string[],
+  threshold: number,
+  blueprint?: Blueprint,
+): AppliedWriterAuthScript {
+  if (signers.length === 0 || threshold <= 0 || threshold > signers.length) {
+    throw new SeloError(
+      "INVALID_PARAMS",
+      `Invalid multisig threshold (${threshold}) for ${signers.length} signer(s)`,
+    );
+  }
+  const bp = blueprint ?? bundledBlueprint;
+  if (!bp) {
+    throw new SeloError(
+      "INVALID_PARAMS",
+      "No blueprint was bundled into this build. Build on-chain (`just build`) first.",
+    );
+  }
+  const compiled = findValidator(bp, "writer_auth.withdraw");
+  const code = applyParamsToScript(
+    compiled,
+    [signers, BigInt(threshold)],
+    "Mesh",
+  );
+  const script: PlutusScript = { code, version: LANGUAGE_VERSION };
+  const scriptHash = resolveScriptHash(code, LANGUAGE_VERSION);
+  return { script, scriptHash, signers, threshold };
 }

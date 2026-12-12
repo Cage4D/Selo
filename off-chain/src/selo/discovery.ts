@@ -29,6 +29,7 @@ import {
   MAX_LOTS_CAP,
   type OutRef,
   type Quote,
+  type SeriesActivity,
   type SeriesSummary,
   type SeriesTerms,
   type TxStatus,
@@ -529,5 +530,58 @@ export async function getTxStatus(
       return "pending";
     }
     return "unknown";
+  }
+}
+
+/**
+ * P1 Mint-history market figures (§23): sum minted & burned option tokens for a
+ * series via Blockfrost-compatible `/assets/{unit}/history` to separate actual
+ * issued/exercised activity from seeded standing vault capacity.
+ *
+ * Returns `null` cleanly when the provider does not expose asset history (e.g.
+ * local Yaci DevKit) or the option token has never been minted.
+ */
+export async function getSeriesActivity(
+  fetcher: IFetcher,
+  vaultPolicyId: string,
+  sh: string,
+  options?: { maxPages?: number },
+): Promise<SeriesActivity | null> {
+  const optionUnit = vaultPolicyId + optionTokenName(sh);
+  const maxPages = options?.maxPages ?? 10;
+  let totalMinted = 0n;
+  let totalBurned = 0n;
+  let mintEvents = 0;
+  let burnEvents = 0;
+
+  try {
+    for (let page = 1; page <= maxPages; page++) {
+      const rows = (await fetcher.get(
+        `assets/${optionUnit}/history?count=100&page=${page}`,
+      )) as Array<{ amount: string; action: "minted" | "burned" }> | undefined;
+      if (!Array.isArray(rows) || rows.length === 0) break;
+      for (const row of rows) {
+        const amt = BigInt(row.amount);
+        if (row.action === "minted") {
+          totalMinted += amt < 0n ? -amt : amt;
+          mintEvents += 1;
+        } else if (row.action === "burned") {
+          totalBurned += amt < 0n ? -amt : amt;
+          burnEvents += 1;
+        }
+      }
+      if (rows.length < 100) break;
+    }
+    return {
+      seriesHash: sh,
+      optionUnit,
+      totalMinted,
+      totalBurned,
+      circulatingSupply: totalMinted - totalBurned,
+      mintEvents,
+      burnEvents,
+    };
+  } catch {
+    return null;
   }
 }

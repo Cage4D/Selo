@@ -2,6 +2,7 @@ import { deserializeAddress } from "@meshsdk/core";
 
 import {
   ADA_ASSET,
+  applyListingScript,
   applyVaultScript,
   beaconTokenName,
   chainTime,
@@ -9,9 +10,11 @@ import {
   defaultPreprodSeloParams,
   type DeploymentManifest,
   discoverAllVaults,
+  discoverListings,
   discoverVaultsAtAddresses,
   getBundledSeloValidators,
   getFaucetScript,
+  getSeriesActivity,
   getVault,
   hasBundledBlueprint,
   launchSettings,
@@ -672,6 +675,124 @@ async function cmdReclaim(refStr: string): Promise<void> {
   console.log(`Reclaim confirmed: ${built.txHash}`);
 }
 
+async function cmdDeployListing(): Promise<void> {
+  const { provider, wallet, env, manifest, path } = await connectManifest();
+  const address = await wallet.getChangeAddress();
+  const tusdm = unitToAsset(manifest.faucet.tusdmUnit);
+  const allowedQuotes = [tusdm];
+  const appliedListing = applyListingScript(
+    { vaultPolicy: manifest.vault.policyId, allowedQuotes },
+    env.networkId,
+  );
+  manifest.listing = {
+    scriptHash: appliedListing.scriptHash,
+    address: appliedListing.address,
+    allowedQuotes,
+  };
+  const { client } = await createSeloClientFromManifest({ env, manifest });
+  const holderAddr =
+    env.provider.kind === "yaci"
+      ? address
+      : "addr_test1vqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqd9tg5t";
+  const refBuilt = await client.buildDeployRefScript("listing", holderAddr);
+  await refBuilt.built.sign();
+  await refBuilt.built.submit();
+  await waitForTx(provider, refBuilt.built.txHash, address);
+  const utxos = await provider.fetchUTxOs(refBuilt.built.txHash);
+  const lOut = utxos.find((u) => u.output.scriptRef);
+  if (!lOut) throw new Error("Failed to locate deployed listing reference script UTxO.");
+  manifest.listing.refUtxo = lOut.input;
+  manifest.evidence.deployListingRef = refBuilt.built.txHash;
+  saveManifest(manifest, path);
+  console.log(`Deployed P1 listing script and updated ${path}:`);
+  console.log(`  scriptHash: ${appliedListing.scriptHash}`);
+  console.log(`  address:    ${appliedListing.address}`);
+  console.log(`  refUtxo:    ${lOut.input.txHash}#${lOut.input.outputIndex}`);
+}
+
+async function cmdList(args: string[]): Promise<void> {
+  const [seriesHashArg, qtyStr, askKind, priceNumStr, priceDenStr] = args;
+  if (!seriesHashArg || !qtyStr || !askKind || !priceNumStr) {
+    throw new Error("usage: list <seriesHash> <qty> <ada|tusdm> <priceNum> [priceDen=1]");
+  }
+  const { client, provider, wallet, manifest } = await connectManifest();
+  const ask = askKind === "ada" ? ADA_ASSET : unitToAsset(manifest.faucet.tusdmUnit);
+  const offer = {
+    policyId: manifest.vault.policyId,
+    assetNameHex: optionTokenName(seriesHashArg),
+  };
+  const { built } = await client.buildList({
+    offer,
+    ask,
+    priceNum: BigInt(priceNumStr),
+    priceDen: BigInt(priceDenStr ?? "1"),
+    qty: BigInt(qtyStr),
+  });
+  await built.sign();
+  await built.submit();
+  await waitForTx(provider, built.txHash, await wallet.getChangeAddress());
+  console.log(`Listing created: ${built.txHash}`);
+}
+
+async function cmdFill(args: string[]): Promise<void> {
+  const [listingRefStr, vaultRefStr, qtyStr] = args;
+  if (!listingRefStr || !vaultRefStr || !qtyStr) {
+    throw new Error("usage: fill <listingTx#ix> <vaultRefTx#ix> <qty>");
+  }
+  const { client, provider, wallet, manifest } = await connectManifest();
+  const lRef = parseOutRef(listingRefStr);
+  const lUtxos = await provider.fetchUTxOs(lRef.txHash, lRef.outputIndex);
+  const listingUtxo = lUtxos.find((u) => u.input.outputIndex === lRef.outputIndex);
+  if (!listingUtxo) throw new Error(`Listing UTxO not found at ${listingRefStr}`);
+  const vault = await getVault(provider, parseOutRef(vaultRefStr), manifest.vault.policyId);
+  if (!vault) throw new Error(`Authentic vault not found at ${vaultRefStr}`);
+  const { built } = await client.buildFill({
+    listingUtxo,
+    vaultRefUtxo: vault.utxo,
+    qty: BigInt(qtyStr),
+  });
+  await built.sign();
+  await built.submit();
+  await waitForTx(provider, built.txHash, await wallet.getChangeAddress());
+  console.log(`Listing filled: ${built.txHash}`);
+}
+
+async function cmdCancel(refStr: string): Promise<void> {
+  const { client, provider, wallet } = await connectManifest();
+  const lRef = parseOutRef(refStr);
+  const lUtxos = await provider.fetchUTxOs(lRef.txHash, lRef.outputIndex);
+  const listingUtxo = lUtxos.find((u) => u.input.outputIndex === lRef.outputIndex);
+  if (!listingUtxo) throw new Error(`Listing UTxO not found at ${refStr}`);
+  const { built } = await client.buildCancelListing({ listingUtxo });
+  await built.sign();
+  await built.submit();
+  await waitForTx(provider, built.txHash, await wallet.getChangeAddress());
+  console.log(`Listing canceled: ${built.txHash}`);
+}
+
+async function cmdActivity(seriesHashArg?: string): Promise<void> {
+  const { client, provider, manifest } = await connectManifest();
+  const hashes = seriesHashArg
+    ? [seriesHashArg]
+    : manifest.standing.map((s) => s.seriesHash);
+  const activities = await Promise.all(
+    hashes.map((sh) => getSeriesActivity(provider, manifest.vault.policyId, sh)),
+  );
+  const listings = client.listingScript
+    ? await discoverListings(provider, client.listingScript)
+    : [];
+  console.log(
+    JSON.stringify(
+      toJsonDto({
+        seriesActivity: activities,
+        activeListingCount: listings.length,
+      }),
+      null,
+      2,
+    ),
+  );
+}
+
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
   switch (command) {
@@ -740,12 +861,28 @@ async function main(): Promise<void> {
       if (args.length < 1) throw new Error("usage: reclaim <txHash#ix>");
       await cmdReclaim(args[0]!);
       break;
+    case "deploy-listing":
+      await cmdDeployListing();
+      break;
+    case "list":
+      await cmdList(args);
+      break;
+    case "fill":
+      await cmdFill(args);
+      break;
+    case "cancel":
+      if (args.length < 1) throw new Error("usage: cancel <listingTx#ix>");
+      await cmdCancel(args[0]!);
+      break;
+    case "activity":
+      await cmdActivity(args[0]);
+      break;
     case "state":
       await cmdState();
       break;
     default:
       throw new Error(
-        `Unknown command "${command}". Use: status | settings-init | settings-propose | settings-apply | pause | unpause | deploy-refs | faucet | write | grant | seed-preprod | renew-quotes | buy | exercise | close | collect | amend | reclaim | state`,
+        `Unknown command "${command}". Use: status | settings-init | settings-propose | settings-apply | pause | unpause | deploy-refs | deploy-listing | faucet | write | grant | seed-preprod | renew-quotes | buy | exercise | close | collect | amend | reclaim | list | fill | cancel | activity | state`,
       );
   }
 }

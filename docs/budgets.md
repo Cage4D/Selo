@@ -7,6 +7,8 @@ Measured directly from `aiken check` (`v1.1.24`, Plutus V3, `aiken-lang/stdlib v
 | Validator | Purpose | Unapplied Size | Fits Inline (< 16 KB)? |
 | --- | --- | ---: | --- |
 | `vault.vault` | Multipurpose `mint` + `spend` | 9,343 bytes | Yes (also deployed as reference script) |
+| `listing.listing` | P1 secondary resale `spend` | 3,090 bytes | Yes (also deployed as reference script) |
+| `writer_auth.writer_auth` | P1 M-of-N withdraw-0 `withdraw` + `publish` | 375 bytes | Yes |
 | `faucet.faucet` | Demo `tUSDM` / `tPROJ` `mint` | 314 bytes | Yes |
 
 ## Per-Action Execution Units
@@ -26,6 +28,10 @@ All actions are well below the 40% per-transaction optimization threshold (peak 
 | Amend (Spend) | `amend_reprice_and_reduce_offer_ok` | 722,340 | 5.2% | 279,900,000 | 2.8% |
 | Reclaim (Spend + Beacon Burn) | `reclaim_after_expiry_with_open_positive_ok` | 442,980 | 3.2% | 185,690,000 | 1.9% |
 | Voluntary Option Burn | `voluntary_option_burn_outside_vault_ok` | 73,470 | 0.5% | 35,460,000 | 0.4% |
+| Listing Fill (ADA ask, P1) | `fill_listing_for_ada_ok` | 667,060 | 4.8% | 259,410,000 | 2.6% |
+| Listing Fill (tUSDM fractional ask, P1) | `fill_listing_for_tusdm_fractional_ceil_ok` | 788,610 | 5.6% | 297,330,000 | 3.0% |
+| Listing Cancel (P1) | `cancel_listing_by_owner_ok` | 59,480 | 0.4% | 32,590,000 | 0.3% |
+| Script Writer Auth (2-of-3 withdraw-0, P1) | `writer_auth_2_of_3_ok` | 83,810 | 0.6% | 24,920,000 | 0.25% |
 | Faucet Mint (`tUSDM`) | `faucet_mint_tusdm_ok` | 31,680 | 0.2% | 10,330,000 | 0.1% |
 
 ## Measured Ledger Min-UTxO Floors (Yaci DevKit / Conway Parameters)
@@ -38,4 +44,5 @@ All actions are well below the 40% per-transaction optimization threshold (peak 
 
 ## Measured Devnet Replay Timing (`just replay`)
 
-- **Two-ending Call replay (Exercised + Expired, 100 ADA at 0.20 tUSDM):** `51.8s` end-to-end excluding cold node boot (target `< 180s`).
+- **Two-ending Call replay (Exercised + Expired, 100 ADA at 0.20 tUSDM):** `56.4s` end-to-end excluding cold node boot (target `< 180s`).
+- **Full live scalability & contention benchmarks (`just benchmark`):** see [docs/BENCHMARKS.md](BENCHMARKS.md).
