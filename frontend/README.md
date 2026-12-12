@@ -12,6 +12,28 @@ cp .env.example .env.local   # then fill in PROVIDER_API_KEY
 npm run dev
 ```
 
+## Interface and state
+
+The [Selo brand guide](BRAND.md) covers color, type, feedback and motion.
+Zustand keeps the sidebar preference for the current tab and market filters in memory.
+TanStack Query shares market reads across pages for 20 seconds. A cold visit can show a
+labelled preview from known vaults while discovery finishes. Visible market views poll
+every 20 seconds. Wallet balances are keyed by address and kept in memory.
+
+Run `npm test` for the cache and contrast checks and `npm run build` for a production build.
+
+## Rendering the glass artwork
+
+The browser loads transparent WebPs from `public/art`. To regenerate them locally,
+install a C++17 compiler, pkg-config and libwebp, then run `sh art/render.sh` from
+`frontend`. The renderer uses up to 12 CPU threads. Rebuilding the artwork is
+independent of the frontend build.
+
+In [render.cpp](art/render.cpp), `artwork` defines the five shapes, `room` controls
+the studio lighting and `glass` controls absorption, refraction and reflections.
+The smaller exports serve dashboard cards. The landing page keeps its interactive
+shaders and uses the rendered strands and vortex if WebGL is unavailable.
+
 ## Provider key stays on the server
 
 The browser only ever calls `/api/provider/*`. Locally the Vite dev server forwards those calls and adds the key;

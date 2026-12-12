@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { deserializeAddress } from "@meshsdk/core";
 import { WalletPrompt } from "../components/WalletPrompt";
+import { LoadingStatus, Skeleton } from "../components/Skeleton";
 import { TxFlow } from "../components/TxFlow";
 import { useMarket, withFreshVault, type VaultRow } from "../lib/data";
 import { VAULT_POLICY, assetLabel, fmt, fmtAmount, fmtDate, manifest, parseAmount, premiumPerLot, seriesTitle, short, unitOf } from "../lib/selo";
@@ -91,12 +92,12 @@ function WriterVault({ row }: { row: VaultRow }) {
 
 export function Portfolio() {
   const { address, balance, client } = useWallet();
-  const { vaults, series, error } = useMarket({ enabled: !!address });
+  const { vaults, series, error, loading } = useMarket({ enabled: !!address });
   if (!client || !address) return (
     <section>
       <h2>Portfolio</h2>
       <div className="portfolio-start">
-        <img src="/art/put.webp" alt="" width="1536" height="1024" />
+        <img src="/art/put-small.webp" alt="" width="480" height="320" />
         <h3>See your positions</h3>
         <p>Connect a Preprod wallet to track balances, exercise options and manage your vaults.</p>
         <WalletPrompt />
@@ -136,7 +137,7 @@ export function Portfolio() {
           return (
             <div key={unit} className="card">
               <h4>{s ? <Link to={`/series/${s.seriesHash}`}>{seriesTitle(s.terms)}</Link> : assetLabel(unit)}</h4>
-              {s ? <ExercisePanel vaults={vaults} seriesHash={s.seriesHash} held={qty} /> : <p>{qty.toString()} held · {series ? "Series no longer listed" : error ? "Series unavailable" : "Checking series…"}</p>}
+              {s ? <ExercisePanel vaults={vaults} seriesHash={s.seriesHash} held={qty} /> : <p>{qty.toString()} held · {loading ? <Skeleton width="9em" /> : error ? "Series unavailable" : "Series no longer listed"}</p>}
             </div>
           );
         })
@@ -144,7 +145,18 @@ export function Portfolio() {
 
       <h3>Vaults you wrote</h3>
       {error && <p className="error" role="alert">{error}</p>}
-      {!vaults ? (!error && <p role="status">Checking vaults…</p>) : mine.length === 0 ? (
+      {!vaults ? (loading && <>
+        <LoadingStatus>Loading positions and vaults</LoadingStatus>
+        <table className="stack" aria-hidden="true">
+          <tbody>{[0, 1].map(i => <tr key={i}>
+            <td><Skeleton width="11em" /><br /><Skeleton width="6em" /></td>
+            <td data-label="Collateral"><Skeleton width="5em" /></td>
+            <td><Skeleton width="8em" /></td>
+            <td><Skeleton width="9em" /></td>
+            <td><Skeleton height="44px" width="8em" round /></td>
+          </tr>)}</tbody>
+        </table>
+      </>) : mine.length === 0 ? (
         <p className="muted">None yet. <Link to="/write">Write a covered call or cash-secured put.</Link></p>
       ) : (
         <table className="stack">

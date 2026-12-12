@@ -1,0 +1,107 @@
+.series-detail { container: series / inline-size; }
+.series-detail h2 { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.series-detail .kind { font-size: 15px; line-height: 1.5; letter-spacing: -.015em; padding: 4px 13px; }
+.series-detail .market-preview { font-size: 13px; letter-spacing: -.01em; margin-left: auto; }
+.series-detail h3 { margin: 32px 0 0; font-size: 22px; }
+.series-detail > p, .position-section > p { margin: 8px 0 20px; }
+.series-facts {
+  display: grid;
+  grid-template-columns: 1.2fr 1.45fr 1fr 1fr;
+  border-block: 1px solid var(--line);
+  padding-block: 20px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.series-facts div + div { border-left: 1px solid var(--line); padding-left: clamp(16px, 2.1cqw, 28px); }
+.series-facts dt { color: var(--muted); font-size: 13px; }
+.series-facts dd { margin: 6px 0 0; font-size: 16px; font-weight: 535; letter-spacing: -.025em; }
+.workspace .offers { display: block; border: 1px solid var(--line); border-radius: 15px; border-spacing: 0; }
+.offers > thead, .offers > tbody { display: block; }
+.offers > thead { border-radius: 14px 14px 0 0; background: var(--paper); }
+.offers > :is(thead,tbody) > tr {
+  display: grid;
+  grid-template-columns: 1.37fr .83fr 1.08fr 1.03fr 146px 1fr 155px;
+  align-items: center;
+  gap: clamp(12px, 1.5cqw, 20px);
+  padding: 15px clamp(14px, 1.55cqw, 20px);
+}
+.offers > tbody > tr { border-top: 1px solid var(--line); transition: background-color .18s; }
+.offers > tbody > tr:last-child { border-radius: 0 0 14px 14px; }
+.offers > :is(thead,tbody) > tr > :is(td,th) { padding: 0; min-width: 0; background: none; border: none; }
+.offers > thead > tr > th { font-weight: 525; white-space: normal; line-height: 1.3; text-wrap: balance; }
+.offers > tbody > tr > td { font-size: 14px; }
+.offers time span { display: block; color: var(--muted); font-size: 13px; }
+.vault-link { display: inline-flex; gap: 4px; align-items: center; text-decoration: none; font-weight: 520; }
+.vault-link svg { color: var(--muted); }
+.vault-link:hover svg { color: inherit; }
+.offers .lot-error { display: block; color: var(--error); font-size: 12px; margin-top: 4px; }
+.offers .total-premium { font-weight: 575; }
+.offers .buy-action > button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: center;
+  min-height: 44px;
+  font-size: 14px;
+  line-height: 1.25;
+  letter-spacing: -.015em;
+  font-weight: 550;
+  padding: 10px 12px;
+  border-radius: 12px;
+}
+.offers .buy-action > .wallet-prompt {
+  color: var(--accent-hover);
+  background: var(--accent-soft);
+  border-color: #d6e0ff;
+  transition: color .18s, background-color .18s, border-color .18s;
+}
+.offers .buy-action > .wallet-prompt:enabled:hover, .offers .buy-action > .wallet-prompt:focus-visible {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--surface);
+}
+.buy-action:has(.review) { grid-column: 1/-1; }
+.buy-action .review { margin: 0; min-width: 0; }
+.buy-action .review table { table-layout: fixed; }
+.buy-action .review :is(td,th) { white-space: normal; padding-inline: 6px; }
+.position-section .token-id { color: var(--muted); font-size: 13px; }
+.position-section .token-id code { margin-left: 4px; }
+.position-section .lot-stepper { margin-right: 6px; }
+@container series (max-width: 955px) {
+  .series-facts { grid-template-columns: 1.1fr 1.42fr 1fr .83fr; }
+  .series-facts dd { font-size: 14px; }
+  .workspace .offers { border: 0; }
+  .offers > thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .offers > tbody { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
+  .offers > tbody > tr, .offers > tbody > tr:last-child {
+    grid-template-columns: minmax(0,1fr) minmax(0,1fr);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 18px;
+    gap: 16px 12px;
+    align-items: start;
+  }
+  .offers > tbody > tr:hover { background: var(--surface); }
+  .offers > tbody > tr > td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 5px; color: var(--muted); font-size: 13px; font-weight: 440; }
+  .offers > tbody > tr > td:nth-child(4) { grid-area: 1 / 2; }
+  .offers > tbody > tr > td:is(:nth-child(3), :nth-child(4), :nth-child(6)) { text-align: right; }
+  .offers > tbody > tr > td:nth-child(5), .offers > tbody > tr > td:nth-child(6) { border-top: 1px solid var(--line); padding-top: 14px; }
+  .offers .total-premium output { display: inline-block; font-size: 17px; line-height: 44px; }
+  .offers > tbody > tr > td:last-child { grid-column: 1/-1; }
+  .offers .lot-stepper { width: min(100%, 146px); }
+  .offers > tbody > tr:has(.review) { grid-column: 1/-1; }
+  .offers > tbody > tr[aria-hidden=true] > td:nth-child(6) .skeleton { margin-top: 16px; }
+}
+@container series (max-width: 690px) {
+  .series-facts { grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 18px 12px; }
+  .series-facts div + div { border: none; padding: 0; }
+  .offers > tbody { grid-template-columns: minmax(0,1fr); }
+  .series-detail h3 { margin-top: 26px; }
+}
+@container series (max-width: 360px) {
+  .offers > tbody > tr, .offers > tbody > tr:last-child { padding: 14px; gap: 14px 8px; }
+  .offers .lot-stepper { grid-template-columns: 32px minmax(0, 1fr) 32px; }
+  .offers > tbody > tr > td { font-size: 13px; }
+  .offers .total-premium output { font-size: 15px; }
+}

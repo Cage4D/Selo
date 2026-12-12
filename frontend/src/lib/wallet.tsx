@@ -99,12 +99,13 @@ export function WalletProvider({ children }: { children: ReactNode }) {
 
   const disconnect = useCallback(() => {
     localStorage.removeItem(STORAGE_KEY);
+    if (address) cache.removeQueries({ queryKey: balanceQuery(address).queryKey });
     setWalletId(undefined);
     setAddress(undefined);
     setClient(undefined);
     setNetworkId(undefined);
     setHasCollateral(undefined);
-  }, []);
+  }, [address, cache]);
 
   const refresh = useCallback(async () => {
     if (address) await cache.invalidateQueries({ queryKey: balanceQuery(address).queryKey });

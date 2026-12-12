@@ -1,6 +1,10 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { premiumDue, strikeDue, type Quote } from "Selo-off-chain";
+import { LotsInput, toLots } from "../components/LotsInput";
+import { Skeleton, LoadingStatus } from "../components/Skeleton";
+import ArrowUpRight01Icon from "@hugeicons/core-free-icons/ArrowUpRight01Icon";
+import "./series.css";
 import { Icon } from "../components/Icon";
 import ArrowLeft02Icon from "@hugeicons/core-free-icons/ArrowLeft02Icon";
 import { TxFlow } from "../components/TxFlow";
@@ -11,7 +15,6 @@ import {
   fmt,
   fmtDate,
   kindOf,
-  lotSentence,
   premiumPerLot,
   underlyingOf,
   short,
@@ -20,22 +23,19 @@ import {
 } from "../lib/selo";
 import { useWallet } from "../lib/wallet";
 
-function LotsInput({ value, onChange, max }: { value: string; onChange: (v: string) => void; max: bigint }) {
-  return (
-    <input
-      type="number"
-      aria-label="Number of lots"
-      min={1}
-      max={Number(max)}
-      step={1}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      style={{ width: "6em" }}
-    />
-  );
+function OfferRowsSkeleton() {
+  return [0, 1, 2, 3].map(i => (
+    <tr key={i} aria-hidden="true">
+      <td data-label="Vault"><Skeleton width="7em" /></td>
+      <td data-label="Available"><Skeleton width="3em" /></td>
+      <td data-label="Premium per lot"><Skeleton width="5em" /></td>
+      <td data-label="Offer closes"><Skeleton width="7em" /><br /><Skeleton width="4em" /></td>
+      <td data-label="Lots to buy"><Skeleton width="132px" height="44px" /></td>
+      <td data-label="Total premium"><Skeleton width="5em" /></td>
+      <td><Skeleton height="44px" /></td>
+    </tr>
+  ));
 }
-
-const toLots = (v: string) => (/^\d+$/.test(v) && BigInt(v) > 0n ? BigInt(v) : 0n);
 
 function BuyRow({ row }: { row: VaultRow }) {
   const { client } = useWallet();
@@ -43,29 +43,39 @@ function BuyRow({ row }: { row: VaultRow }) {
   const [lots, setLots] = useState("1");
   const n = toLots(lots);
   const live = q.offered > 0n && BigInt(Date.now()) < q.offerUntilMs;
+  const valid = n > 0n && n <= q.offered;
+  const closes = new Date(Number(q.offerUntilMs));
+  const ref = `${short(q.vault.txHash, 5)}#${q.vault.outputIndex}`;
   return (
     <tr>
-      <td data-label="Vault"><a href={addrLink(q.address)} target="_blank" rel="noreferrer">{short(q.vault.txHash)}#{q.vault.outputIndex}</a></td>
-      <td data-label="Lots offered">{q.offered.toString()}</td>
-      <td data-label="Premium / lot">{fmt(premiumPerLot(q), q.premiumAsset)}</td>
-      <td data-label="Offer open until">{fmtDate(q.offerUntilMs)}</td>
-      <td>
+      <td data-label="Vault">
+        <a className="vault-link" href={addrLink(q.address)} target="_blank" rel="noreferrer" title="View vault address on Cardanoscan">
+          {ref}<Icon icon={ArrowUpRight01Icon} size={15} />
+        </a>
+      </td>
+      <td data-label="Available">{q.offered.toLocaleString()} {q.offered === 1n ? "lot" : "lots"}</td>
+      <td data-label="Premium per lot">{fmt(premiumPerLot(q), q.premiumAsset)}</td>
+      <td data-label="Offer closes">
+        <time dateTime={closes.toISOString()}>
+          {closes.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
+          <span>{closes.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</span>
+        </time>
+      </td>
+      <td data-label="Lots to buy">
+        {live ? <LotsInput label={`Lots to buy from ${ref}`} value={lots} onChange={setLots} max={q.offered} /> : "—"}
+        {live && !valid && <span className="error lot-error">Enter 1–{q.offered.toLocaleString()} lots.</span>}
+      </td>
+      <td data-label="Total premium" className="total-premium">
+        <output aria-label="Total premium">{live && valid ? fmt(premiumDue(n, q.premiumNum, q.premiumDen), q.premiumAsset) : "—"}</output>
+      </td>
+      <td className="buy-action">
         {live ? (
-          <>
-            <div className="offer-size">
-              <LotsInput value={lots} onChange={setLots} max={q.offered} />
-              <span>{n === 1n ? "lot" : "lots"} for {n > 0n ? fmt(premiumDue(n, q.premiumNum, q.premiumDen), q.premiumAsset) : "—"}</span>
-            </div>
-            <TxFlow
-              label="Buy"
-              disabled={n === 0n || n > q.offered}
-              build={() => withFreshVault(row, (r) => client!.buildBuy({ vaultUtxo: r.utxo, lots: n }))}
-
-            />
-          </>
-        ) : (
-          <span className="muted">Offer closed</span>
-        )}
+          <TxFlow
+            label="Buy"
+            disabled={!valid}
+            build={() => withFreshVault(row, (r) => client!.buildBuy({ vaultUtxo: r.utxo, lots: n }))}
+          />
+        ) : <span className="muted">Offer closed</span>}
       </td>
     </tr>
   );
@@ -99,7 +109,6 @@ export function ExercisePanel({ seriesHash, held, vaults }: { seriesHash: string
             label="Exercise"
             disabled={n === 0n || n > held || !target}
             build={() => withFreshVault(target!, (r) => client!.buildExercise({ vaultUtxo: r.utxo, lots: n }))}
-
           />
           {!target && n > 0n && <p className="muted">No single vault backs {n.toString()} open lots; try fewer.</p>}
         </>
@@ -110,50 +119,65 @@ export function ExercisePanel({ seriesHash, held, vaults }: { seriesHash: string
 
 export function Series() {
   const { seriesHash = "" } = useParams();
-  const { vaults, series, error } = useMarket();
+  const market = useMarket({ preview: true });
+  const { vaults, series, error, partial, refresh } = market;
   const { address, balance } = useWallet();
-  const s = series?.find((x) => x.seriesHash === seriesHash);
-  if (error && !series) return <p role="alert" className="error">{error}</p>;
-  if (!series) return <p>Scanning the chain for vaults…</p>;
-  if (!s) return <p>Series not found. <Link to="/markets">Back to markets</Link></p>;
-
-  const rows = (vaults ?? [])
-    .filter((v) => v.quote.seriesHash === seriesHash)
+  const s = series?.find(x => x.seriesHash === seriesHash);
+  // A direct link may refer to a vault outside the early address set.
+  const loading = market.loading || (!s && partial && market.fetching);
+  const t = s?.terms;
+  const rows = vaults?.filter(v => v.quote.seriesHash === seriesHash)
     .sort((a, b) => sortByPremium(a.quote, b.quote));
-  const held = balance.get(s.optionUnit) ?? 0n;
-  const t = s.terms;
+  const held = s ? balance.get(s.optionUnit) ?? 0n : 0n;
+  const back = <Link className="back-link" to="/markets"><Icon icon={ArrowLeft02Icon} size={18} /> Markets</Link>;
+
+  if (!s && !loading) return (
+    <section>{back}
+      {error ? <p className="error" role="alert">{error}</p> : <p>This series is no longer listed.</p>}
+      <button className="secondary" onClick={() => void refresh()}>Check again</button>
+    </section>
+  );
 
   return (
-    <section>
-      <Link className="back-link" to="/markets"><Icon icon={ArrowLeft02Icon} size={18} /> Markets</Link>
-      <h2>{assetLabel(underlyingOf(t))} {kindOf(t)}</h2>
+    <section className="series-detail">
+      {back}
+      {loading && <LoadingStatus>Loading series details and offers</LoadingStatus>}
+      <h2>{t ? <>{assetLabel(underlyingOf(t))} <span className={`kind ${kindOf(t)}`}>{kindOf(t)}</span></> : <Skeleton width="3.4em" height="1.13em" />}
+        {partial && s && <span className="market-preview" role="status">Partial results</span>}
+      </h2>
       {error && <p className="error" role="alert">Showing the last market snapshot. {error}</p>}
-      <table className="kv">
-        <tbody>
-          <tr><th>Type</th><td>{kindOf(t)} ({lotSentence(t)})</td></tr>
-          <tr><th>Strike</th><td>{strikePrice(t)}</td></tr>
-          <tr><th>Expiry</th><td>{fmtDate(t.expiryMs)}</td></tr>
-          <tr><th>Settlement</th><td>The holder pays the strike and receives the locked collateral from a vault.</td></tr>
-          <tr><th>Open options</th><td>{s.issuedBacking.toString()} (backed by {fmt(s.issuedBacking * t.lot, t.collateral)} locked in vaults)</td></tr>
-          <tr><th>Option token</th><td><code>{short(s.optionUnit, 12)}</code></td></tr>
-        </tbody>
-      </table>
-
-      <h3>Your position</h3>
-      {!address ? <p className="muted">Connect a wallet to see your position.</p> : held > 0n ? <ExercisePanel vaults={vaults} seriesHash={seriesHash} held={held} /> : <p className="muted">You hold no options of this series.</p>}
+      <p className="muted">
+        {t ? <>For each lot you exercise, you pay {fmt(strikeDue(1n, t.lot, t.strikeNum, t.strikeDen), t.strike)} and receive {fmt(t.lot, t.collateral)}.</>
+          : <Skeleton width="25em" />}
+      </p>
+      <dl className="series-facts" aria-busy={loading}>
+        <div><dt>Strike price</dt><dd>{t ? strikePrice(t) : <Skeleton width="8em" />}</dd></div>
+        <div><dt>Expiry</dt><dd>{t ? fmtDate(t.expiryMs) : <Skeleton width="10em" />}</dd></div>
+        <div><dt>Open options</dt><dd>{s ? s.issuedBacking.toLocaleString() : <Skeleton width="3em" />}</dd></div>
+        <div><dt>Backing</dt><dd>{s ? fmt(s.issuedBacking * s.terms.lot, s.terms.collateral) : <Skeleton width="5em" />}</dd></div>
+      </dl>
 
       <h3>Offers</h3>
-      <p className="muted">
-        Each writer locks collateral in a vault. When you buy, the writer receives the premium and you receive the option tokens. The transaction includes a protocol fee.
-      </p>
-      <table className="stack">
+      <p className="muted">Choose a vault and the number of lots to buy. You’ll review fees before signing.</p>
+      <table className="offers" aria-label="Offers by vault" aria-busy={loading}>
         <thead>
-          <tr><th>Vault</th><th>Lots offered</th><th>Premium / lot</th><th>Offer open until</th><th>Buy</th></tr>
+          <tr>
+            <th>Vault</th><th>Available</th><th>Premium per lot</th><th>Offer closes</th>
+            <th>Lots to buy</th><th>Total premium</th><th aria-label="Action" />
+          </tr>
         </thead>
         <tbody>
-          {rows.map((r) => <BuyRow key={r.quote.datum.vaultId} row={r} />)}
+          {loading ? <OfferRowsSkeleton /> : rows?.map(r => <BuyRow key={r.quote.datum.vaultId} row={r} />)}
         </tbody>
       </table>
+      <div className="position-section">
+        <h3>Your position</h3>
+        {!address ? <p className="muted">Connect a wallet to see your position.</p>
+          : loading ? <Skeleton width="14em" />
+          : held > 0n ? <ExercisePanel vaults={vaults} seriesHash={seriesHash} held={held} />
+          : <p className="muted">You hold no options in this series.</p>}
+        {s && <p className="token-id">Option token <code title={s.optionUnit}>{short(s.optionUnit, 12)}</code></p>}
+      </div>
     </section>
   );
 }

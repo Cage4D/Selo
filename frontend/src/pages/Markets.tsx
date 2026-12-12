@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { Icon } from "../components/Icon";
+import { LoadingStatus, Skeleton } from "../components/Skeleton";
 import { Endings } from "../components/Endings";
 import ArrowRight02Icon from "@hugeicons/core-free-icons/ArrowRight02Icon";
 import ArrowUpRight01Icon from "@hugeicons/core-free-icons/ArrowUpRight01Icon";
@@ -47,7 +48,13 @@ function MarketStatus({ market }: { market: ReturnType<typeof useMarket> }) {
   if (market.error) return <p className="error" role="alert">
     {market.partial ? "Showing known vaults only." : market.series ? "Showing the last market snapshot." : "Markets unavailable."} {market.error}
   </p>;
-  if (!market.series) return <div className="loading-series" role="status">Scanning the chain for vaults…</div>;
+  if (market.loading) return (
+    <>
+      <LoadingStatus>Loading option series</LoadingStatus>
+      <SeriesTable partial={false} />
+    </>
+  );
+  if (!market.series) return null;
   if (!market.series.length) return (
     <div className="loading-series">
       No series returned by the latest Preprod scan. Refresh to check again.
@@ -78,13 +85,13 @@ function Asset({ label }: { label: string }) {
   );
 }
 
-function SeriesTable({ rows, filtered = false, partial }: { rows: SeriesSummary[]; filtered?: boolean; partial: boolean }) {
-  if (!rows.length && partial) return <div className="loading-series">No matches in the known vaults yet.</div>;
-  if (!rows.length) return <div className="loading-series">
+function SeriesTable({ rows, filtered = false, partial }: { rows?: SeriesSummary[]; filtered?: boolean; partial: boolean }) {
+  if (rows?.length === 0 && partial) return <div className="loading-series">No matches in the known vaults yet.</div>;
+  if (rows?.length === 0) return <div className="loading-series">
     {filtered ? "No series match these filters." : "No active option series."}
   </div>;
   return (
-    <table className="series-table">
+    <table className="series-table" aria-busy={!rows}>
       <thead>
         <tr>
           <th>Asset</th><th>Type</th><th>Strike</th><th>Expiry</th><th>Lots for sale</th>
@@ -92,7 +99,19 @@ function SeriesTable({ rows, filtered = false, partial }: { rows: SeriesSummary[
         </tr>
       </thead>
       <tbody>
-        {rows.map((s) => {
+        {!rows && [0, 1, 2].map(i => (
+          <tr key={i} aria-hidden="true">
+            <td><span className="asset"><Skeleton width="28px" height="28px" round /><Skeleton width="34px" /></span></td>
+            <td><Skeleton width="44px" height="22px" round /></td>
+            <td data-label="Strike"><Skeleton width="7em" /></td>
+            <td data-label="Expiry"><Skeleton width="10em" /></td>
+            <td data-label="Lots for sale"><Skeleton width="3em" /></td>
+            <td data-label="Best premium / lot"><Skeleton width="5em" /></td>
+            <td data-label="Vaults"><Skeleton width="1.4em" /></td>
+            <td />
+          </tr>
+        ))}
+        {rows?.map((s) => {
           const best = [...bestAsksByCurrency(s.liveOffers).values()];
           const kind = kindOf(s.terms);
           return (
@@ -128,23 +147,23 @@ export function Dashboard() {
         <h2>Market overview</h2>
         <Refresh market={market} />
       </div>
-      <dl className="statistics">
+      <dl className="statistics" aria-busy={market.loading}>
         {stats.map(({ label, value, icon }) => (
           <div key={label}>
             <dt><Icon icon={icon} size={18} />{label}</dt>
-            <dd>{value?.toLocaleString() ?? "—"}</dd>
+            <dd>{market.loading ? <Skeleton width="1.65em" height=".76em" /> : value?.toLocaleString() ?? "—"}</dd>
           </div>
         ))}
       </dl>
       <div className="shortcuts">
         <Link to="/write">
-          <img alt="" src="/art/call.webp" width="1536" height="1024" />
+          <img alt="" src="/art/call-small.webp" width="480" height="320" />
           <strong>Write options</strong>
           <span>Offer a call or put for a premium.</span>
           <span className="shortcut-link">Start writing <Icon icon={ArrowUpRight01Icon} size={18} /></span>
         </Link>
         <Link to="/protect">
-          <img alt="" src="/art/put.webp" width="1536" height="1024" />
+          <img alt="" src="/art/put-small.webp" width="480" height="320" />
           <strong>Protect ADA</strong>
           <span>Set a floor price with a put.</span>
           <span className="shortcut-link">Browse puts <Icon icon={ArrowUpRight01Icon} size={18} /></span>
