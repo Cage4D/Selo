@@ -76,8 +76,12 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         }
         const c = await makeClient(api as never);
         const payer = await c.builder.readPayer(api as never);
-        const readCollateral = api.getCollateral ?? api.experimental?.getCollateral;
-        const collateral = (await readCollateral?.call(api).catch(() => undefined)) ?? [];
+        // Lace exposes collateral under `experimental`; call each method on its own object, as Mesh does.
+        const collateral =
+          (await (api.getCollateral
+            ? api.getCollateral()
+            : api.experimental?.getCollateral?.call(api.experimental)
+          )?.catch(() => undefined)) ?? [];
         await cache.fetchQuery(balanceQuery(payer.changeAddress));
         setHasCollateral(collateral.length > 0);
         setClient(c);
