@@ -6,8 +6,10 @@ const ALLOWED = /^(addresses|assets|txs|blocks|epochs|scripts|network|genesis|he
 const MAX_BODY = 32 * 1024;
 
 export default async function handler(req: Request): Promise<Response> {
-  const upstream = (process.env.PROVIDER_URL ?? "").replace(/\/$/, "");
   const keys = [process.env.PROVIDER_API_KEY, process.env.PROVIDER_API_KEY_BACKUP].filter(Boolean) as string[];
+  // Blockfrost itself takes `project_id`; Demeter's Blockfrost ports take `dmtr-api-key` (same rule as vite.config.ts).
+  const upstream = (process.env.PROVIDER_URL || (keys[0]?.startsWith("preprod") ? "https://cardano-preprod.blockfrost.io/api/v0" : "")).replace(/\/$/, "");
+  const authHeader = /blockfrost\.io/.test(upstream) ? "project_id" : "dmtr-api-key";
   if (!upstream || keys.length === 0) return json(503, "Provider proxy is not configured.");
 
   const url = new URL(req.url);
@@ -27,7 +29,7 @@ export default async function handler(req: Request): Promise<Response> {
   for (const key of keys) {
     res = await fetch(target, {
       method: req.method,
-      headers: { "dmtr-api-key": key, "content-type": req.headers.get("content-type") ?? "application/json" },
+      headers: { [authHeader]: key, "content-type": req.headers.get("content-type") ?? "application/json" },
       body,
     });
     // Fall through to the backup key only when the primary is out of quota or rate limited.

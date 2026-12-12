@@ -1,0 +1,21 @@
+# Frontend component (Vite + React): the Selo dApp on Preprod. It consumes the off-chain SDK from source and
+# reads chain data through a key-hiding proxy (vite dev server locally, api/provider.ts when hosted).
+
+_install:
+    @just -f ../off-chain/Justfile _install
+    @npm --prefix ../off-chain run --silent bundle-blueprint
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+build: _install
+    @npm run --silent build
+
+test: _install
+    @npm run --silent test
+
+clean:
+    rm -rf dist node_modules/.vite
+
+# Local dApp on http://localhost:5173. Needs a Blockfrost-compatible Preprod key, either exported
+# (PROVIDER_API_KEY=preprod… just frontend) or in frontend/.env.local; see frontend/.env.example.
+dev: _install
+    npm run dev

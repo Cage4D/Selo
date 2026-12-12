@@ -55,6 +55,17 @@ just attack
 just benchmark
 ```
 
+### Use the dApp on Preprod
+
+The web app in [`frontend/`](frontend/) runs the whole loop against the live Preprod deployment: connect a CIP-30 wallet (Lace, Eternl) on Preprod, get 1,000 test tUSDM from the faucet, browse the standing series, buy, exercise, write a covered call or cash-secured put, and manage your vaults. Every transaction is decoded in plain words before you sign it.
+
+```bash
+# Any Blockfrost-compatible Preprod key; a free Blockfrost project id works as-is
+PROVIDER_API_KEY=preprod... just frontend    # then open http://localhost:5173
+```
+
+The key stays in the local dev server (and in a server-side function when hosted); it never reaches the browser bundle. A Demeter port also works: set `PROVIDER_URL` to it. See [`frontend/.env.example`](frontend/.env.example).
+
 ### Example Run: Two Endings for a 100 ADA Call (`just replay`)
 
 The seller locks 100 ADA at a 0.20 tUSDM strike and charges a 2 ADA upfront premium:
@@ -158,6 +169,7 @@ Read our hands-on feedback on both tools in [docs/devx-feedback.md](docs/devx-fe
 Selo/
 ├── on-chain/       Aiken smart contracts (vault + demo faucet) and 662 unit/fuzz tests
 ├── off-chain/      Browser-safe TypeScript SDK, discovery, CLI, and deployments/preprod.json
+├── frontend/       Vite + React dApp on Preprod, with a key-hiding provider proxy
 ├── devnet/         Automated Yaci DevKit integration, replay, and attack scripts
 ├── blueprint/      Compiled CIP-57 Plutus blueprint connecting on-chain and off-chain
 ├── spec/           Plain-Markdown protocol specification

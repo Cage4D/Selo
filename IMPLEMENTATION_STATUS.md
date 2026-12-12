@@ -33,3 +33,14 @@ Every completed P0 backend deliverable below is verified on Aiken unit/fuzz test
 
 - **Frontend (`frontend/`, hosted Vercel proxy)**: Owned by the frontend teammate; consumes `Selo-off-chain` browser-safe root (`off-chain/src/index.ts`) and `off-chain/deployments/preprod.json`.
 - **P2 (`selo_mandate` Smart Wallet treasury mode, mainnet audit/deployment)**: Post-hackathon roadmap; no mainnet funds prior to independent audit and legal review.
+
+## Frontend (dApp)
+
+| # | Item | Implementation | Verification / Evidence | Status |
+| --- | --- | --- | --- | --- |
+| F-1 | Judge path in the browser: connect (Preprod only), faucet, markets, buy, exercise, write, portfolio, protocol | `frontend/src/pages/*`, `frontend/src/lib/selo.ts` (SDK from source) | Real Buy built and script-evaluated in the browser against a live Preprod vault (fee 0.706 ADA); `just test-frontend` | Done; real-wallet signing pending a Lace run |
+| F-2 | Decoded review before every signature, plain-language errors | `frontend/src/components/TxFlow.tsx` | Every action goes build → decoded intent with real fee → sign → submit → confirmation | Done |
+| F-3 | Provider key never in the bundle | `frontend/vite.config.ts` (dev proxy), `frontend/api/provider.ts` (Edge proxy with path allowlist, body limit, backup key) | `vite build` output grepped for the key: absent; build refuses a `VITE_`-prefixed key | Done |
+| F-4 | Concurrent buyers: stale vault recovery | `withFreshVault` in `frontend/src/lib/data.ts` | Build started on a spent Preprod vault output recovered onto the vault's current output by stable vault id | Done |
+| F-5 | Live protocol view: fee, pause, bounds, pending change, Settings history; both endings with Preprod evidence | `frontend/src/pages/Protocol.tsx`, `frontend/src/components/Endings.tsx` | Read live from the Settings UTxO (6 bps, active) | Done |
+| F-6 | `just frontend` with a runner-supplied key | `Justfile`, `frontend/Justfile`, `frontend/.env.example` | Blockfrost project id or Demeter port; key read from the shell or `.env.local` | Done |

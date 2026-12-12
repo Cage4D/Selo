@@ -23,7 +23,14 @@ export default defineConfig(({ mode }) => {
       "VITE_PROVIDER_API_KEY is set: a provider key must never be bundled. Use PROVIDER_API_KEY (server-side) instead.",
     );
   }
-  const upstream = (env.PROVIDER_URL ?? "").replace(/\/$/, "");
+  // Any Blockfrost-compatible Preprod endpoint works. With only a key, a Blockfrost "preprod…" project id
+  // defaults to Blockfrost itself; Blockfrost authenticates with `project_id`, Demeter's ports with `dmtr-api-key`.
+  const key = env.PROVIDER_API_KEY ?? "";
+  const upstream = (env.PROVIDER_URL || (key.startsWith("preprod") ? "https://cardano-preprod.blockfrost.io/api/v0" : "")).replace(/\/$/, "");
+  const authHeader = /blockfrost\.io/.test(upstream) ? "project_id" : "dmtr-api-key";
+  if (mode !== "production" && (!upstream || !key)) {
+    console.warn("\n  Selo: no chain provider configured, so the dApp cannot load markets.\n  Set PROVIDER_API_KEY (a Blockfrost preprod project id) and, for another Blockfrost-compatible host, PROVIDER_URL,\n  in your shell or in frontend/.env.local. See frontend/.env.example.\n");
+  }
   // Reuse TLS connections, and give each address family 2 s to connect: Node's 250 ms default times out
   // on high-latency links when IPv6 is unroutable, which surfaced as intermittent 502s from the proxy.
   const agent = new Agent({ keepAlive: true, maxSockets: 16, autoSelectFamilyAttemptTimeout: 2000 } as ConstructorParameters<typeof Agent>[0]);
@@ -49,7 +56,7 @@ export default defineConfig(({ mode }) => {
               changeOrigin: true,
               agent,
               rewrite: (p) => p.replace(/^\/api\/provider/, ""),
-              headers: { "dmtr-api-key": env.PROVIDER_API_KEY ?? "" },
+              headers: { [authHeader]: key },
             },
           }
         : undefined,
