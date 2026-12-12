@@ -47,6 +47,12 @@ import {
 /** Standing Preprod series expiry: 31 January 2027 08:00:00 UTC. */
 const STANDING_EXPIRY_MS = 1_801_382_400_000n;
 const TWENTY_THREE_HOURS_MS = 23 * 3_600_000;
+/**
+ * Validity window for renewals. The SDK's 60 s default is measured from the latest block, which can already be
+ * 20 to 60 s old, so a renewal can lapse in the mempool before any block includes it and be dropped silently.
+ * The offer deadline is hours away, so the window still ends well before it, as the validator requires.
+ */
+const RENEW_TX_WINDOW_MS = 10 * 60_000;
 
 function manifestPath(env: SeloEnv): string {
   return env.provider.kind === "yaci"
@@ -564,7 +570,7 @@ async function cmdRenewQuotes(hoursArg?: string): Promise<void> {
     const maxUntil = BigInt(client.alignSlotStart(now + renewWindowMs));
     const nextUntil =
       maxUntil < quote.series.expiryMs ? maxUntil : quote.series.expiryMs;
-    if (nextUntil <= BigInt(now + 120_000)) continue;
+    if (nextUntil <= BigInt(now + RENEW_TX_WINDOW_MS + 120_000)) continue;
 
     const { built } = await client.buildAmend({
       vaultUtxo: utxo,
@@ -572,10 +578,12 @@ async function cmdRenewQuotes(hoursArg?: string): Promise<void> {
       premiumNum: quote.premiumNum,
       premiumDen: quote.premiumDen,
       offerUntilMs: nextUntil,
+      txWindowMs: RENEW_TX_WINDOW_MS,
     });
     await built.sign();
     await built.submit();
-    await waitForTx(provider, built.txHash, address);
+    // Wait out the whole validity window: until it closes, the transaction can still land.
+    await waitForTx(provider, built.txHash, address, RENEW_TX_WINDOW_MS + 60_000);
     console.log(
       `Renewed ${utxo.input.txHash}#${utxo.input.outputIndex} -> ${built.txHash} (until ${new Date(Number(nextUntil)).toISOString()})`,
     );
