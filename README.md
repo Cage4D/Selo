@@ -165,11 +165,11 @@ Selo/
 └── docs/        Security, benchmarks, budgets and tool feedback
 ```
 
-## Team: cracked2hack
+## Team SELO
 
 - **Falade John (`@Cage4D`):** Aiken contracts, MeshJS SDK and CLI, devnet, attack and benchmark scripts, Preprod deployment
 - **Enoch Idowu (`@Enoch208`):** React web app, wallet connection, provider proxy
-- **Peter Idowu:** product, market research, customer interviews, pitch
+- **Peter Idowu (`@Peter787-git`):** product, market research, customer interviews, pitch
 
 ## Credits
 
